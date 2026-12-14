@@ -31,6 +31,7 @@ export function App() {
   const [journeys, setJourneys] = useState<Journey[]>([]);
   const [checkins, setCheckins] = useState<CheckinItem[]>([]);
   const [alerts, setAlerts] = useState<EmergencyAlert[]>([]);
+  const [gpsError, setGpsError] = useState<string | null>(null);
 
   const handleSetProfile = useCallback((next: UserProfile | null) => {
     saveSavedProfile(next);
@@ -128,16 +129,25 @@ export function App() {
   useEffect(() => {
     if (!profile || !activeJourney || profile.sharingPaused) return;
 
-    const stopWatch = startLiveGpsWatch((fix) => {
-      void persistGpsFix(profile, fix, activeJourney.travelMode).then(() =>
-        refreshData()
-      );
-    });
+    setGpsError(null);
+    const stopWatch = startLiveGpsWatch(
+      (fix) => {
+        setGpsError(null);
+        void persistGpsFix(profile, fix, activeJourney.travelMode).then(() =>
+          refreshData()
+        );
+      },
+      (msg) => setGpsError(msg)
+    );
 
     return () => {
       stopWatch();
     };
   }, [profile, activeJourney, refreshData]);
+
+  const myGpsPointCount = profile
+    ? routePoints.filter((p) => p.deviceId === profile.deviceId).length
+    : 0;
 
   if (!profile) {
     return (
@@ -153,6 +163,8 @@ export function App() {
         <HomeView
           profile={profile}
           activeJourney={activeJourney}
+          gpsPointCount={myGpsPointCount}
+          gpsError={gpsError}
           onProfileChange={handleSetProfile}
           onRefresh={refreshData}
         />

@@ -185,15 +185,27 @@ export async function persistGpsFix(
   );
 }
 
+export async function clearDemoHistory(): Promise<void> {
+  writeDemoState({
+    locations: [],
+    routePoints: [],
+    journeys: [],
+    checkins: [],
+    alerts: [],
+  });
+}
+
 export async function recordGpsCheckin(
   profile: UserProfile,
   travelMode?: TravelMode
-): Promise<GpsFix | null> {
-  if (profile.sharingPaused) return null;
-  const fix = await getCurrentPhoneGps();
-  if (!fix) return null;
-  await persistGpsFix(profile, fix, travelMode);
-  return fix;
+): Promise<{ fix: GpsFix | null; error: string | null }> {
+  if (profile.sharingPaused) {
+    return { fix: null, error: 'Location sharing is paused.' };
+  }
+  const res = await getCurrentPhoneGps();
+  if (!res.fix) return res;
+  await persistGpsFix(profile, res.fix, travelMode);
+  return res;
 }
 
 export async function startTrip(
@@ -201,8 +213,20 @@ export async function startTrip(
   destinationLabel: string,
   travelMode: TravelMode,
   durationMinutes = 60
-): Promise<{ journey: Journey; gps: GpsFix | null }> {
-  const gps = await recordGpsCheckin(profile, travelMode);
+): Promise<{ journey: Journey; gps: GpsFix | null; gpsError: string | null }> {
+  // Start a clean route for this new trip in demo mode
+  if (profile.isDemo || !isSupabaseConfigured) {
+    const state = readDemoState();
+    state.routePoints = state.routePoints.filter(
+      (p) => p.deviceId !== profile.deviceId
+    );
+    writeDemoState(state);
+  }
+
+  const { fix: gps, error: gpsError } = await recordGpsCheckin(
+    profile,
+    travelMode
+  );
   const now = new Date();
   const expected = new Date(now.getTime() + durationMinutes * 60 * 1000);
   const title = formatTravelModeLabel(travelMode);
@@ -227,7 +251,7 @@ export async function startTrip(
       'FamTrack',
       `${profile.displayName} started (${title}) to ${destinationLabel}`
     );
-    return { journey, gps };
+    return { journey, gps, gpsError };
   }
 
   const { data, error } = await supabase
@@ -251,14 +275,14 @@ export async function startTrip(
     throw new Error(error?.message ?? 'Could not start trip');
   }
 
-  return { journey: mapJourney(data, travelMode), gps };
+  return { journey: mapJourney(data, travelMode), gps, gpsError };
 }
 
 export async function confirmArrival(
   profile: UserProfile,
   journey: Journey
 ): Promise<GpsFix | null> {
-  const gps = await recordGpsCheckin(profile, journey.travelMode);
+  const { fix: gps } = await recordGpsCheckin(profile, journey.travelMode);
   const nowIso = new Date().toISOString();
 
   if (profile.isDemo || !isSupabaseConfigured) {
@@ -306,8 +330,8 @@ export async function confirmArrival(
 export async function sendCheckin(
   profile: UserProfile,
   actionType: 'okay' | 'call_me'
-): Promise<GpsFix | null> {
-  const gps = await recordGpsCheckin(profile);
+): Promise<{ fix: GpsFix | null; error: string | null }> {
+  const res = await recordGpsCheckin(profile);
   const nowIso = new Date().toISOString();
 
   if (profile.isDemo || !isSupabaseConfigured) {
@@ -324,7 +348,7 @@ export async function sendCheckin(
       ...state.checkins,
     ];
     writeDemoState(state);
-    return gps;
+    return res;
   }
 
   await supabase.from('journey_checkins').insert({
@@ -334,13 +358,13 @@ export async function sendCheckin(
     action_type: actionType,
   });
 
-  return gps;
+  return res;
 }
 
 export async function sendSosAlert(
   profile: UserProfile
 ): Promise<GpsFix | null> {
-  const gps = await getCurrentPhoneGps();
+  const { fix: gps } = await getCurrentPhoneGps();
   const nowIso = new Date().toISOString();
 
   if (profile.isDemo || !isSupabaseConfigured) {

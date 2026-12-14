@@ -12,6 +12,8 @@ import { Journey, Language, TravelMode, UserProfile } from '../types';
 interface HomeViewProps {
   profile: UserProfile;
   activeJourney: Journey | null;
+  gpsPointCount: number;
+  gpsError: string | null;
   onProfileChange: (p: UserProfile) => void;
   onRefresh: () => Promise<void>;
 }
@@ -63,6 +65,8 @@ const TRAVEL_MODES: { key: TravelMode; label: string; icon: string }[] = [
 export function HomeView({
   profile,
   activeJourney,
+  gpsPointCount,
+  gpsError,
   onProfileChange,
   onRefresh,
 }: HomeViewProps) {
@@ -96,9 +100,13 @@ export function HomeView({
     setBusy(true);
     try {
       setPlaces(saveCustomPlace(dest));
-      await startTrip(profile, dest, travelMode, 60);
+      const res = await startTrip(profile, dest, travelMode, 60);
       await onRefresh();
-      showToast(`Started (${formatTravelModeLabel(travelMode)}) to ${dest}`);
+      if (res.gpsError) {
+        showToast(res.gpsError);
+      } else {
+        showToast(`Started (${formatTravelModeLabel(travelMode)}) to ${dest}`);
+      }
     } finally {
       setBusy(false);
     }
@@ -322,7 +330,9 @@ export function HomeView({
 
           <div>
             <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--sage)', marginBottom: 4 }}>
-              Live path recording · {formatTravelModeLabel(activeJourney.travelMode)}
+              {gpsError
+                ? gpsError
+                : `Live GPS: ${gpsPointCount} point${gpsPointCount === 1 ? '' : 's'} recorded · ${formatTravelModeLabel(activeJourney.travelMode)}`}
             </div>
             <h2 style={{ margin: 0, fontSize: 26, fontWeight: 600 }}>
               Heading to {activeJourney.destinationLabel}

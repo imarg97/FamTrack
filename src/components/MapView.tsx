@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import {
+  clearDemoHistory,
   formatTravelModeLabel,
-  persistGpsFix,
   recordGpsCheckin,
 } from '../services/famtrackApi';
 import { fetchOsrmFallbackRoute, hasSparseGap } from '../services/routing';
@@ -29,7 +29,7 @@ export function MapView({
   const mapRef = useRef<L.Map | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
   const [routeModeLabel, setRouteModeLabel] = useState<string>(
-    'Live path draws during trips'
+    'Tap Update GPS or start a trip'
   );
 
   useEffect(() => {
@@ -38,7 +38,7 @@ export function MapView({
     const first = locations[0];
     const map = L.map(containerRef.current, {
       center: first ? [first.latitude, first.longitude] : [28.4595, 77.0266],
-      zoom: first ? 14 : 11,
+      zoom: first ? 17 : 12,
       zoomControl: false,
     });
 
@@ -78,20 +78,27 @@ export function MapView({
       let colorIdx = 0;
       const colorByDevice = new Map<string, string>();
       let usedOsrmFallback = false;
+      const allBoundsCoords: [number, number][] = [];
 
       for (const [deviceId, pts] of pathsByDevice.entries()) {
         const color = ROUTE_COLORS[colorIdx % ROUTE_COLORS.length];
         colorByDevice.set(deviceId, color);
         colorIdx += 1;
 
+        pts.forEach((p) => allBoundsCoords.push([p.latitude, p.longitude]));
         if (pts.length < 2) continue;
 
         const memberTrip = journeys.find(
-          (j) => j.userId === pts[0].userId && (j.status === 'active' || j.status === 'reached')
+          (j) =>
+            j.userId === pts[0].userId &&
+            (j.status === 'active' || j.status === 'reached')
         );
 
         if (hasSparseGap(pts, 300)) {
-          const osrmCoords = await fetchOsrmFallbackRoute(pts, memberTrip?.travelMode);
+          const osrmCoords = await fetchOsrmFallbackRoute(
+            pts,
+            memberTrip?.travelMode
+          );
           if (cancelled) return;
 
           if (osrmCoords) {
@@ -111,7 +118,7 @@ export function MapView({
         } else {
           L.polyline(
             pts.map((p) => [p.latitude, p.longitude] as [number, number]),
-            { color, weight: 4, opacity: 0.9 }
+            { color, weight: 5, opacity: 0.95 }
           ).addTo(group);
         }
       }
@@ -119,15 +126,16 @@ export function MapView({
       if (cancelled) return;
 
       locations.forEach((loc) => {
+        allBoundsCoords.push([loc.latitude, loc.longitude]);
         const color = colorByDevice.get(loc.deviceId) ?? '#a6d0b3';
         const activeTrip = journeys.find(
           (j) => j.userId === loc.userId && j.status === 'active'
         );
         const marker = L.circleMarker([loc.latitude, loc.longitude], {
-          radius: 10,
+          radius: 9,
           color,
           fillColor: color,
-          fillOpacity: 0.9,
+          fillOpacity: 0.95,
           weight: 2,
         }).addTo(group);
 
@@ -138,11 +146,18 @@ export function MapView({
         const tripLine = activeTrip
           ? `<br/>${formatTravelModeLabel(activeTrip.travelMode)} to ${activeTrip.destinationLabel}`
           : '';
-        marker.bindPopup(`<strong>${loc.displayName}</strong>${tripLine}<br/>Updated ${time}`);
+        marker.bindPopup(
+          `<strong>${loc.displayName}</strong>${tripLine}<br/>Updated ${time}`
+        );
       });
 
-      if (locations[0]) {
-        map.setView([locations[0].latitude, locations[0].longitude], 13);
+      if (allBoundsCoords.length > 1) {
+        map.fitBounds(L.latLngBounds(allBoundsCoords), {
+          padding: [55, 55],
+          maxZoom: 18,
+        });
+      } else if (allBoundsCoords.length === 1) {
+        map.setView(allBoundsCoords[0], 17);
       }
 
       if (routePoints.length > 1) {
@@ -151,8 +166,10 @@ export function MapView({
             ? `Dashed = estimated road · ${routePoints.length} GPS pts`
             : `Solid = live GPS path (${routePoints.length} pts)`
         );
+      } else if (routePoints.length === 1) {
+        setRouteModeLabel('1 GPS point recorded — move 5m+ for path');
       } else {
-        setRouteModeLabel('Live path draws during trips');
+        setRouteModeLabel('Tap Update GPS or start a trip');
       }
     }
 
@@ -164,34 +181,28 @@ export function MapView({
   }, [locations, routePoints, journeys]);
 
   async function handleShareLocationNow() {
-    await recordGpsCheckin(profile);
+    const res = await recordGpsCheckin(profile);
+    if (res.error) {
+      setRouteModeLabel(res.error);
+      return;
+    }
     await onRefresh();
   }
 
-  async function handleTestDemoRoute() {
-    // Seeds a 2-point sparse trip (~4 km apart) to verify OSRM road-path fallback
-    const baseLat = locations[0]?.latitude ?? 28.4595;
-    const baseLon = locations[0]?.longitude ?? 77.0266;
-    const t1 = new Date(Date.now() - 15 * 60 * 1000).toISOString();
-    const t2 = new Date().toISOString();
-
-    await persistGpsFix(profile, {
-      latitude: baseLat,
-      longitude: baseLon,
-      accuracyM: 12,
-      recordedAt: t1,
-    });
-    await persistGpsFix(profile, {
-      latitude: baseLat + 0.025,
-      longitude: baseLon + 0.022,
-      accuracyM: 12,
-      recordedAt: t2,
-    });
+  async function handleClear() {
+    await clearDemoHistory();
     await onRefresh();
+    setRouteModeLabel('History cleared');
   }
 
   return (
-    <div style={{ position: 'relative', height: 'calc(100vh - 64px)', width: '100%' }}>
+    <div
+      style={{
+        position: 'relative',
+        height: 'calc(100vh - 64px)',
+        width: '100%',
+      }}
+    >
       <div ref={containerRef} style={{ height: '100%', width: '100%' }} />
 
       <div
@@ -217,19 +228,25 @@ export function MapView({
               ? `${locations.length} family member${locations.length > 1 ? 's' : ''} on map`
               : 'No GPS check-in yet'}
           </div>
-          <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 2 }}>
+          <div
+            style={{
+              fontSize: 13,
+              color: 'var(--text-secondary)',
+              marginTop: 2,
+            }}
+          >
             {routeModeLabel}
           </div>
         </div>
 
         <div style={{ display: 'flex', gap: 8 }}>
-          {profile.isDemo && (
+          {profile.isDemo && routePoints.length > 0 && (
             <button
               type="button"
-              onClick={handleTestDemoRoute}
+              onClick={handleClear}
               style={{
                 background: 'var(--surface-high)',
-                color: 'var(--text-primary)',
+                color: 'var(--text-secondary)',
                 border: '1px solid var(--border)',
                 borderRadius: 9999,
                 padding: '10px 12px',
@@ -238,7 +255,7 @@ export function MapView({
                 cursor: 'pointer',
               }}
             >
-              Test road
+              Clear
             </button>
           )}
           <button
