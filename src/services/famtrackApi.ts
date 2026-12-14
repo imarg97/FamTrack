@@ -545,13 +545,17 @@ export async function fetchDashboardData(profile: UserProfile): Promise<{
 
   const sinceIso = new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString();
 
-  const [familyRes, locsRes, historyRes, journeysRes, checkinsRes, alertsRes] =
+  const [familyRes, membersRes, locsRes, historyRes, journeysRes, checkinsRes, alertsRes] =
     await Promise.all([
       supabase
         .from('families')
         .select('id, name, invite_code')
         .eq('id', profile.familyId)
         .maybeSingle(),
+      supabase
+        .from('family_members')
+        .select('user_id, display_name, phone')
+        .eq('family_id', profile.familyId),
       supabase
         .from('device_latest_locations')
         .select(
@@ -583,6 +587,17 @@ export async function fetchDashboardData(profile: UserProfile): Promise<{
         .eq('status', 'active')
         .order('created_at', { ascending: false }),
     ]);
+
+  // Sync registered family phone numbers into local contacts for Call family
+  (membersRes.data ?? []).forEach((m) => {
+    if (m.phone) {
+      saveFamilyContactPhone(
+        String(m.user_id),
+        String(m.display_name),
+        String(m.phone)
+      );
+    }
+  });
 
   const nameByDevice = new Map<string, string>();
   const locations: MemberLocation[] = (locsRes.data ?? []).map((r) => {

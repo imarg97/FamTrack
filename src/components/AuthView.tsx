@@ -1,9 +1,5 @@
 import { useState } from 'react';
-import {
-  FAMILY_PRESETS,
-  loadFamilyContacts,
-  saveFamilyContactPhone,
-} from '../services/famtrackApi';
+import { saveFamilyContactPhone } from '../services/famtrackApi';
 import { isSupabaseConfigured, supabase } from '../services/supabase';
 import { MemberRole, UserProfile } from '../types';
 
@@ -12,38 +8,52 @@ interface AuthViewProps {
 }
 
 export function AuthView({ onAuthenticated }: AuthViewProps) {
-  const [step, setStep] = useState<'auth' | 'family'>('auth');
+  const [step, setStep] = useState<'auth' | 'family' | 'created_code'>('auth');
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
   const [familyMode, setFamilyMode] = useState<'create' | 'join'>('create');
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [displayName, setDisplayName] = useState('');
   const [phone, setPhone] = useState('');
   const [familyName, setFamilyName] = useState('');
   const [inviteCode, setInviteCode] = useState('');
+  const [createdCode, setCreatedCode] = useState('');
+  const [createdProfile, setCreatedProfile] = useState<UserProfile | null>(null);
+  const [copied, setCopied] = useState(false);
   const [role, setRole] = useState<MemberRole>('both');
   const [pendingUserId, setPendingUserId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   async function handleAuthSubmit(e: React.FormEvent) {
     e.preventDefault();
     setErrorMsg(null);
+    setInfoMsg(null);
+
     if (!isSupabaseConfigured) {
-      setErrorMsg(
-        'Supabase keys are not configured in .env yet. Use "Try offline demo" below.'
-      );
+      setErrorMsg('Supabase is not configured in environment variables.');
       return;
     }
     if (!email.trim() || password.length < 6) {
-      setErrorMsg('Enter a valid email and password (6+ characters).');
+      setErrorMsg('Enter a valid email and password (at least 6 characters).');
       return;
     }
 
     setLoading(true);
     try {
       if (authMode === 'signup') {
+        if (!displayName.trim()) {
+          setErrorMsg('Please enter your name.');
+          return;
+        }
+        if (!phone.trim()) {
+          setErrorMsg('Please enter your mobile number.');
+          return;
+        }
+
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
           password,
@@ -53,7 +63,14 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
           return;
         }
         if (!data.user) {
-          setErrorMsg('Check your email to confirm your account, then sign in.');
+          setErrorMsg('Could not create account.');
+          return;
+        }
+        if (!data.session) {
+          setInfoMsg(
+            'Account created! Please check your email and click the confirmation link, then sign in here to get your 6-digit family code.'
+          );
+          setAuthMode('signin');
           return;
         }
         setPendingUserId(data.user.id);
@@ -72,7 +89,9 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
 
       const { data: member } = await supabase
         .from('family_members')
-        .select('family_id, device_id, display_name, member_role, sharing_paused')
+        .select(
+          'family_id, device_id, display_name, phone, member_role, sharing_paused'
+        )
         .eq('user_id', data.user.id)
         .maybeSingle();
 
@@ -82,11 +101,20 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
         return;
       }
 
+      if (member.phone) {
+        saveFamilyContactPhone(
+          data.user.id,
+          String(member.display_name),
+          String(member.phone)
+        );
+      }
+
       onAuthenticated({
         userId: data.user.id,
         familyId: String(member.family_id),
         deviceId: String(member.device_id),
         displayName: String(member.display_name),
+        phone: member.phone ? String(member.phone) : '',
         memberRole:
           member.member_role === 'parent' || member.member_role === 'caregiver'
             ? member.member_role
@@ -112,7 +140,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
     try {
       if (familyMode === 'create') {
         if (!familyName.trim()) {
-          setErrorMsg('Please enter a family name.');
+          setErrorMsg('Please enter a family name (e.g. Nair Family).');
           return;
         }
         const { data, error } = await supabase.rpc('create_family_with_member', {
@@ -121,25 +149,31 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
           device_id: deviceId,
           member_role: role,
           preferred_language: 'en',
+          member_phone: phone.trim(),
         });
         if (error || !data || !data[0]) {
           setErrorMsg(error?.message ?? 'Could not create family.');
           return;
         }
         const created = data[0] as { family_id: string; invite_code: string };
-        alert(`Family created! Share invite code: ${created.invite_code}`);
-        onAuthenticated({
+        if (phone.trim()) {
+          saveFamilyContactPhone(pendingUserId, displayName.trim(), phone.trim());
+        }
+        setCreatedCode(created.invite_code);
+        setCreatedProfile({
           userId: pendingUserId,
           familyId: created.family_id,
           deviceId,
           displayName: displayName.trim(),
+          phone: phone.trim(),
           memberRole: role,
           sharingPaused: false,
           isDemo: false,
         });
+        setStep('created_code');
       } else {
         if (!inviteCode.trim()) {
-          setErrorMsg('Enter the 6-character invite code.');
+          setErrorMsg('Enter the 6-character family code.');
           return;
         }
         const { data: familyId, error } = await supabase.rpc('join_family_by_code', {
@@ -148,16 +182,21 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
           device_id: deviceId,
           member_role: role,
           preferred_language: 'en',
+          member_phone: phone.trim(),
         });
         if (error || !familyId) {
-          setErrorMsg(error?.message ?? 'Invalid invite code.');
+          setErrorMsg(error?.message ?? 'Invalid family invite code.');
           return;
+        }
+        if (phone.trim()) {
+          saveFamilyContactPhone(pendingUserId, displayName.trim(), phone.trim());
         }
         onAuthenticated({
           userId: pendingUserId,
           familyId: String(familyId),
           deviceId,
           displayName: displayName.trim(),
+          phone: phone.trim(),
           memberRole: role,
           sharingPaused: false,
           isDemo: false,
@@ -169,85 +208,347 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
   }
 
   return (
-    <div className="scroll-area" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-      <div style={{ marginBottom: 24 }}>
-        <h1 style={{ margin: 0, fontSize: 32, letterSpacing: -0.5 }}>FamTrack</h1>
-        <p style={{ margin: '6px 0 0', color: 'var(--text-secondary)', fontSize: 15 }}>
-          Quiet reassurance for families, right from your home screen.
+    <div
+      className="scroll-area"
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'center',
+        paddingTop: 28,
+        paddingBottom: 36,
+      }}
+    >
+      {/* Stitch Hero Brand Header */}
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          textAlign: 'center',
+          marginBottom: 24,
+        }}
+      >
+        <div
+          style={{
+            width: 64,
+            height: 64,
+            borderRadius: 20,
+            background: 'rgba(212, 163, 115, 0.14)',
+            border: '1px solid rgba(212, 163, 115, 0.35)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            marginBottom: 14,
+            boxShadow: '0 0 28px rgba(212, 163, 115, 0.12)',
+          }}
+        >
+          <span
+            className="material-symbols-outlined icon-filled"
+            style={{ fontSize: 34, color: 'var(--primary-bright)' }}
+          >
+            shield_with_heart
+          </span>
+        </div>
+
+        <h1
+          className="font-headline"
+          style={{
+            margin: 0,
+            fontSize: 32,
+            fontWeight: 700,
+            letterSpacing: '-0.02em',
+          }}
+        >
+          FamTrack
+        </h1>
+        <p
+          style={{
+            margin: '6px 0 12px',
+            color: 'var(--text-secondary)',
+            fontSize: 15,
+            lineHeight: '22px',
+            maxWidth: 320,
+          }}
+        >
+          Know your loved ones reached safely, without constant calls.
         </p>
+
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '6px 14px',
+            borderRadius: 9999,
+            background: 'var(--sage-bg)',
+            color: 'var(--sage)',
+            fontSize: 12,
+            fontWeight: 700,
+          }}
+        >
+          <span className="material-symbols-outlined" style={{ fontSize: 15 }}>
+            lock
+          </span>
+          <span>Private 4-member family circle · Encrypted</span>
+        </div>
       </div>
 
       {errorMsg && (
         <div
           style={{
             background: 'var(--danger-bg)',
-            border: '1px solid var(--danger)',
-            borderRadius: 12,
-            padding: 12,
+            border: '1px solid var(--danger-border)',
+            borderRadius: 14,
+            padding: '12px 14px',
             marginBottom: 14,
             fontSize: 13,
+            color: 'var(--danger-text)',
           }}
         >
           {errorMsg}
         </div>
       )}
 
-      {step === 'auth' ? (
-        <form className="card" onSubmit={handleAuthSubmit}>
-          <div style={{ display: 'flex', gap: 6, background: 'var(--surface-mid)', padding: 4, borderRadius: 14, marginBottom: 16 }}>
-            {(['signin', 'signup'] as const).map((m) => (
+      {infoMsg && (
+        <div
+          style={{
+            background: 'rgba(212, 163, 115, 0.14)',
+            border: '1px solid var(--primary)',
+            borderRadius: 14,
+            padding: '12px 14px',
+            marginBottom: 14,
+            fontSize: 13,
+            color: 'var(--primary-bright)',
+            lineHeight: '19px',
+          }}
+        >
+          {infoMsg}
+        </div>
+      )}
+
+      {step === 'auth' && (
+        <>
+          <form className="card" onSubmit={handleAuthSubmit}>
+            <div
+              style={{
+                display: 'flex',
+                gap: 6,
+                background: 'var(--surface-mid)',
+                padding: 4,
+                borderRadius: 9999,
+                marginBottom: 18,
+              }}
+            >
+              {(['signin', 'signup'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => {
+                    setAuthMode(m);
+                    setErrorMsg(null);
+                  }}
+                  style={{
+                    flex: 1,
+                    padding: '10px 0',
+                    borderRadius: 9999,
+                    border: 'none',
+                    cursor: 'pointer',
+                    fontWeight: 700,
+                    fontSize: 14,
+                    background:
+                      authMode === m ? 'var(--primary)' : 'transparent',
+                    color:
+                      authMode === m
+                        ? 'var(--on-primary)'
+                        : 'var(--text-secondary)',
+                  }}
+                >
+                  {m === 'signin' ? 'Sign in' : 'Create account'}
+                </button>
+              ))}
+            </div>
+
+            {authMode === 'signup' && (
+              <>
+                <label
+                  style={{
+                    display: 'block',
+                    fontSize: 13,
+                    fontWeight: 700,
+                    color: 'var(--text-secondary)',
+                    marginBottom: 6,
+                  }}
+                >
+                  Your name
+                </label>
+                <input
+                  className="input"
+                  placeholder="e.g. Anurag, Abhiram, Gangadharan, Jalaja"
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  style={{ marginBottom: 14 }}
+                />
+
+                <label
+                  style={{
+                    display: 'block',
+                    fontSize: 13,
+                    fontWeight: 700,
+                    color: 'var(--text-secondary)',
+                    marginBottom: 6,
+                  }}
+                >
+                  Mobile number
+                </label>
+                <input
+                  className="input"
+                  type="tel"
+                  placeholder="+91 98..."
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  style={{ marginBottom: 14 }}
+                />
+              </>
+            )}
+
+            <label
+              style={{
+                display: 'block',
+                fontSize: 13,
+                fontWeight: 700,
+                color: 'var(--text-secondary)',
+                marginBottom: 6,
+              }}
+            >
+              Email
+            </label>
+            <input
+              className="input"
+              type="email"
+              placeholder="you@example.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              style={{ marginBottom: 14 }}
+            />
+
+            <label
+              style={{
+                display: 'block',
+                fontSize: 13,
+                fontWeight: 700,
+                color: 'var(--text-secondary)',
+                marginBottom: 6,
+              }}
+            >
+              Password
+            </label>
+            <div style={{ position: 'relative', marginBottom: 18 }}>
+              <input
+                className="input"
+                type={showPassword ? 'text' : 'password'}
+                placeholder="At least 6 characters"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                style={{ paddingRight: 48 }}
+              />
               <button
-                key={m}
                 type="button"
-                onClick={() => setAuthMode(m)}
+                onClick={() => setShowPassword((s) => !s)}
+                aria-label="Toggle password visibility"
                 style={{
-                  flex: 1,
-                  padding: '10px 0',
-                  borderRadius: 9,
+                  position: 'absolute',
+                  right: 8,
+                  top: 7,
+                  width: 40,
+                  height: 40,
+                  background: 'transparent',
                   border: 'none',
+                  color: 'var(--text-muted)',
                   cursor: 'pointer',
-                  fontWeight: 600,
-                  background: authMode === m ? 'var(--surface)' : 'transparent',
-                  color: authMode === m ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
                 }}
               >
-                {m === 'signin' ? 'Sign in' : 'Create account'}
+                <span className="material-symbols-outlined" style={{ fontSize: 20 }}>
+                  {showPassword ? 'visibility_off' : 'visibility'}
+                </span>
               </button>
-            ))}
+            </div>
+
+            <button className="btn btn-primary" type="submit" disabled={loading}>
+              {loading
+                ? 'Please wait...'
+                : authMode === 'signin'
+                ? 'Sign in to family'
+                : 'Create account'}
+            </button>
+          </form>
+
+          {/* 3-Step Visual Guide */}
+          <div className="card" style={{ padding: '16px 18px' }}>
+            <div
+              style={{
+                fontSize: 12,
+                fontWeight: 700,
+                color: 'var(--text-secondary)',
+                marginBottom: 12,
+              }}
+            >
+              How your private family code works
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {[
+                { num: '1', text: 'Create your account with name & mobile number' },
+                { num: '2', text: 'Create a family to get your 6-digit invite code' },
+                { num: '3', text: 'Share the code with your 3 family members to join' },
+              ].map((item) => (
+                <div
+                  key={item.num}
+                  style={{ display: 'flex', alignItems: 'center', gap: 10 }}
+                >
+                  <span
+                    style={{
+                      width: 24,
+                      height: 24,
+                      borderRadius: 12,
+                      background: 'var(--surface-high)',
+                      color: 'var(--primary-bright)',
+                      fontSize: 12,
+                      fontWeight: 700,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {item.num}
+                  </span>
+                  <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+                    {item.text}
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
+        </>
+      )}
 
-          <label style={{ display: 'block', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 6 }}>
-            Email
-          </label>
-          <input
-            className="input"
-            type="email"
-            placeholder="you@example.com"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            style={{ marginBottom: 14 }}
-          />
-
-          <label style={{ display: 'block', fontSize: 13, color: 'var(--text-secondary)', marginBottom: 6 }}>
-            Password
-          </label>
-          <input
-            className="input"
-            type="password"
-            placeholder="At least 6 characters"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            style={{ marginBottom: 18 }}
-          />
-
-          <button className="btn btn-primary" type="submit" disabled={loading}>
-            {loading ? 'Please wait...' : authMode === 'signin' ? 'Sign in' : 'Create account'}
-          </button>
-        </form>
-      ) : (
+      {step === 'family' && (
         <form className="card" onSubmit={handleFamilySubmit}>
-          <h2 style={{ margin: '0 0 14px', fontSize: 18 }}>Set up your family circle</h2>
-          <div style={{ display: 'flex', gap: 6, background: 'var(--surface-alt)', padding: 4, borderRadius: 12, marginBottom: 14 }}>
+          <h2 style={{ margin: '0 0 14px', fontSize: 20 }}>
+            Set up your family circle
+          </h2>
+          <div
+            style={{
+              display: 'flex',
+              gap: 6,
+              background: 'var(--surface-mid)',
+              padding: 4,
+              borderRadius: 9999,
+              marginBottom: 16,
+            }}
+          >
             {(['create', 'join'] as const).map((m) => (
               <button
                 key={m}
@@ -256,12 +557,17 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                 style={{
                   flex: 1,
                   padding: '9px 0',
-                  borderRadius: 9,
+                  borderRadius: 9999,
                   border: 'none',
                   cursor: 'pointer',
-                  fontWeight: 600,
-                  background: familyMode === m ? 'var(--surface)' : 'transparent',
-                  color: familyMode === m ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  fontWeight: 700,
+                  fontSize: 13,
+                  background:
+                    familyMode === m ? 'var(--primary)' : 'transparent',
+                  color:
+                    familyMode === m
+                      ? 'var(--on-primary)'
+                      : 'var(--text-secondary)',
                 }}
               >
                 {m === 'create' ? 'Create family' : 'Join with code'}
@@ -271,31 +577,40 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
 
           <input
             className="input"
-            placeholder="Your name (e.g. Father, Mom)"
+            placeholder="Your name (e.g. Anurag, Jalaja)"
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
+            style={{ marginBottom: 12 }}
+          />
+
+          <input
+            className="input"
+            type="tel"
+            placeholder="Your mobile number (+91...)"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
             style={{ marginBottom: 12 }}
           />
 
           {familyMode === 'create' ? (
             <input
               className="input"
-              placeholder="Family name (e.g. Sharma Family)"
+              placeholder="Family name (e.g. Nair Family)"
               value={familyName}
               onChange={(e) => setFamilyName(e.target.value)}
-              style={{ marginBottom: 12 }}
+              style={{ marginBottom: 14 }}
             />
           ) : (
             <input
               className="input"
               placeholder="6-character invite code"
               value={inviteCode}
-              onChange={(e) => setInviteCode(e.target.value)}
-              style={{ marginBottom: 12 }}
+              onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+              style={{ marginBottom: 14, letterSpacing: 2, fontWeight: 700 }}
             />
           )}
 
-          <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 18 }}>
             {(['parent', 'caregiver', 'both'] as const).map((r) => (
               <button
                 key={r}
@@ -304,12 +619,16 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                 style={{
                   flex: 1,
                   padding: '10px 0',
-                  borderRadius: 10,
+                  borderRadius: 12,
                   cursor: 'pointer',
-                  fontWeight: 600,
-                  background: role === r ? 'var(--sage-bg)' : 'var(--surface-high)',
+                  fontWeight: 700,
+                  fontSize: 13,
+                  background:
+                    role === r ? 'var(--sage-bg)' : 'var(--surface-high)',
                   color: role === r ? 'var(--sage)' : 'var(--text-secondary)',
-                  border: `1px solid ${role === r ? 'var(--sage)' : 'var(--border)'}`,
+                  border: `1px solid ${
+                    role === r ? 'var(--sage)' : 'var(--border)'
+                  }`,
                 }}
               >
                 {r[0].toUpperCase() + r.slice(1)}
@@ -318,60 +637,85 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
           </div>
 
           <button className="btn btn-primary" type="submit" disabled={loading}>
-            {loading ? 'Saving...' : familyMode === 'create' ? 'Create family' : 'Join family'}
+            {loading
+              ? 'Saving...'
+              : familyMode === 'create'
+              ? 'Create family & get code'
+              : 'Join family'}
           </button>
         </form>
       )}
 
-      <div className="card" style={{ marginTop: 6 }}>
-        <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 10 }}>
-          Sign in on this phone (one-time)
+      {step === 'created_code' && createdProfile && (
+        <div className="card" style={{ textAlign: 'center', padding: 26 }}>
+          <div style={{ fontSize: 14, color: 'var(--sage)', fontWeight: 700 }}>
+            Family circle ready
+          </div>
+          <h2 style={{ margin: '8px 0 6px', fontSize: 22 }}>
+            Your 6-digit invite code
+          </h2>
+          <p
+            style={{
+              margin: '0 0 18px',
+              fontSize: 14,
+              color: 'var(--text-secondary)',
+            }}
+          >
+            Share this code with your family members so they can join on their
+            phones.
+          </p>
+
+          <div
+            className="font-headline"
+            style={{
+              fontSize: 34,
+              fontWeight: 800,
+              letterSpacing: 6,
+              color: 'var(--primary-bright)',
+              background: 'var(--bg)',
+              border: '1px solid var(--border)',
+              borderRadius: 16,
+              padding: '16px 12px',
+              marginBottom: 14,
+            }}
+          >
+            {createdCode}
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => {
+              void navigator.clipboard?.writeText(createdCode);
+              setCopied(true);
+            }}
+            style={{ marginBottom: 10 }}
+          >
+            {copied ? 'Code copied' : 'Copy invite code'}
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => onAuthenticated(createdProfile)}
+          >
+            Continue to FamTrack
+          </button>
         </div>
-        <input
-          className="input"
-          type="tel"
-          placeholder="Your mobile number (for family Call button)"
-          value={phone}
-          onChange={(e) => setPhone(e.target.value)}
-          style={{ marginBottom: 12 }}
-        />
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-          {FAMILY_PRESETS.map((member) => {
-            const existing = loadFamilyContacts().find(
-              (c) => c.userId === member.userId
-            );
-            return (
-              <button
-                key={member.userId}
-                type="button"
-                onClick={() => {
-                  const chosenPhone = phone.trim() || existing?.phone || '';
-                  if (chosenPhone) {
-                    saveFamilyContactPhone(
-                      member.userId,
-                      member.displayName,
-                      chosenPhone
-                    );
-                  }
-                  onAuthenticated({ ...member, phone: chosenPhone });
-                }}
-                style={{
-                  background: 'var(--surface-high)',
-                  border: '1px solid var(--border)',
-                  borderRadius: 12,
-                  padding: '12px 10px',
-                  color: 'var(--text-primary)',
-                  fontWeight: 600,
-                  fontSize: 14,
-                  cursor: 'pointer',
-                }}
-              >
-                {member.displayName}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      )}
+
+      <p
+        style={{
+          margin: '16px 0 0',
+          textAlign: 'center',
+          fontSize: 12,
+          color: 'var(--text-muted)',
+          lineHeight: '18px',
+        }}
+      >
+        Location is shared only inside your family circle and can be paused
+        anytime.
+      </p>
     </div>
   );
 }
