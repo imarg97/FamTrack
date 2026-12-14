@@ -10,7 +10,7 @@ interface AuthViewProps {
 export function AuthView({ onAuthenticated }: AuthViewProps) {
   const [step, setStep] = useState<'auth' | 'family' | 'created_code'>('auth');
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
-  const [familyMode, setFamilyMode] = useState<'create' | 'join'>('create');
+  const [familyMode, setFamilyMode] = useState<'join' | 'create'>('join');
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -27,6 +27,67 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  async function completeFamilySetup(userId: string) {
+    const deviceId = `web-${userId.slice(0, 8)}`;
+    if (familyMode === 'create') {
+      const { data, error } = await supabase.rpc('create_family_with_member', {
+        family_name: familyName.trim(),
+        display_name: displayName.trim(),
+        device_id: deviceId,
+        member_role: role,
+        preferred_language: 'en',
+        member_phone: phone.trim(),
+      });
+      if (error || !data || !data[0]) {
+        throw new Error(error?.message ?? 'Could not create family.');
+      }
+      const created = data[0] as { family_id: string; invite_code: string };
+      if (phone.trim()) {
+        saveFamilyContactPhone(userId, displayName.trim(), phone.trim());
+      }
+      setCreatedCode(created.invite_code);
+      setCreatedProfile({
+        userId,
+        familyId: created.family_id,
+        deviceId,
+        displayName: displayName.trim(),
+        phone: phone.trim(),
+        memberRole: role,
+        sharingPaused: false,
+        isDemo: false,
+      });
+      setStep('created_code');
+    } else {
+      const { data: familyId, error } = await supabase.rpc(
+        'join_family_by_code',
+        {
+          code: inviteCode.trim().toUpperCase(),
+          display_name: displayName.trim(),
+          device_id: deviceId,
+          member_role: role,
+          preferred_language: 'en',
+          member_phone: phone.trim(),
+        }
+      );
+      if (error || !familyId) {
+        throw new Error(error?.message ?? 'Invalid family invite code.');
+      }
+      if (phone.trim()) {
+        saveFamilyContactPhone(userId, displayName.trim(), phone.trim());
+      }
+      onAuthenticated({
+        userId,
+        familyId: String(familyId),
+        deviceId,
+        displayName: displayName.trim(),
+        phone: phone.trim(),
+        memberRole: role,
+        sharingPaused: false,
+        isDemo: false,
+      });
+    }
+  }
 
   async function handleAuthSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -53,6 +114,14 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
           setErrorMsg('Please enter your mobile number.');
           return;
         }
+        if (familyMode === 'join' && !inviteCode.trim()) {
+          setErrorMsg('Enter the 6-character family code (or switch to Create new family).');
+          return;
+        }
+        if (familyMode === 'create' && !familyName.trim()) {
+          setErrorMsg('Enter a family name (e.g. Nair Family).');
+          return;
+        }
 
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
@@ -68,13 +137,13 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
         }
         if (!data.session) {
           setInfoMsg(
-            'Account created! Please check your email and click the confirmation link, then sign in here to get your 6-digit family code.'
+            'Account created! Confirm your email (or turn off Confirm email in Supabase), then Sign in.'
           );
           setAuthMode('signin');
           return;
         }
-        setPendingUserId(data.user.id);
-        setStep('family');
+
+        await completeFamilySetup(data.user.id);
         return;
       }
 
@@ -127,6 +196,28 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
         sharingPaused: Boolean(member.sharing_paused),
         isDemo: false,
       });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Something went wrong.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleForgotPassword() {
+    setErrorMsg(null);
+    setInfoMsg(null);
+    if (!email.trim()) {
+      setErrorMsg('Enter your email above first, then tap Forgot password.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim());
+      if (error) {
+        setErrorMsg(error.message);
+        return;
+      }
+      setInfoMsg('Password reset link sent to your email.');
     } finally {
       setLoading(false);
     }
@@ -139,74 +230,20 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
       setErrorMsg('Please enter your name.');
       return;
     }
+    if (familyMode === 'join' && !inviteCode.trim()) {
+      setErrorMsg('Enter the 6-character family code.');
+      return;
+    }
+    if (familyMode === 'create' && !familyName.trim()) {
+      setErrorMsg('Please enter a family name.');
+      return;
+    }
 
-    const deviceId = `web-${pendingUserId.slice(0, 8)}`;
     setLoading(true);
     try {
-      if (familyMode === 'create') {
-        if (!familyName.trim()) {
-          setErrorMsg('Please enter a family name (e.g. Nair Family).');
-          return;
-        }
-        const { data, error } = await supabase.rpc('create_family_with_member', {
-          family_name: familyName.trim(),
-          display_name: displayName.trim(),
-          device_id: deviceId,
-          member_role: role,
-          preferred_language: 'en',
-          member_phone: phone.trim(),
-        });
-        if (error || !data || !data[0]) {
-          setErrorMsg(error?.message ?? 'Could not create family.');
-          return;
-        }
-        const created = data[0] as { family_id: string; invite_code: string };
-        if (phone.trim()) {
-          saveFamilyContactPhone(pendingUserId, displayName.trim(), phone.trim());
-        }
-        setCreatedCode(created.invite_code);
-        setCreatedProfile({
-          userId: pendingUserId,
-          familyId: created.family_id,
-          deviceId,
-          displayName: displayName.trim(),
-          phone: phone.trim(),
-          memberRole: role,
-          sharingPaused: false,
-          isDemo: false,
-        });
-        setStep('created_code');
-      } else {
-        if (!inviteCode.trim()) {
-          setErrorMsg('Enter the 6-character family code.');
-          return;
-        }
-        const { data: familyId, error } = await supabase.rpc('join_family_by_code', {
-          code: inviteCode.trim().toUpperCase(),
-          display_name: displayName.trim(),
-          device_id: deviceId,
-          member_role: role,
-          preferred_language: 'en',
-          member_phone: phone.trim(),
-        });
-        if (error || !familyId) {
-          setErrorMsg(error?.message ?? 'Invalid family invite code.');
-          return;
-        }
-        if (phone.trim()) {
-          saveFamilyContactPhone(pendingUserId, displayName.trim(), phone.trim());
-        }
-        onAuthenticated({
-          userId: pendingUserId,
-          familyId: String(familyId),
-          deviceId,
-          displayName: displayName.trim(),
-          phone: phone.trim(),
-          memberRole: role,
-          sharingPaused: false,
-          isDemo: false,
-        });
-      }
+      await completeFamilySetup(pendingUserId);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not set up family.');
     } finally {
       setLoading(false);
     }
@@ -223,7 +260,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
         paddingBottom: 36,
       }}
     >
-      {/* Stitch Hero Brand Header */}
+      {/* Hero Brand Header */}
       <div
         style={{
           display: 'flex',
@@ -447,7 +484,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
             >
               Password
             </label>
-            <div style={{ position: 'relative', marginBottom: 18 }}>
+            <div style={{ position: 'relative', marginBottom: 14 }}>
               <input
                 className="input"
                 type={showPassword ? 'text' : 'password'}
@@ -481,13 +518,99 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
               </button>
             </div>
 
+            {authMode === 'signup' && (
+              <div
+                style={{
+                  background: 'var(--surface-mid)',
+                  borderRadius: 16,
+                  padding: 14,
+                  marginBottom: 16,
+                  border: '1px solid var(--border)',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    gap: 6,
+                    marginBottom: 12,
+                  }}
+                >
+                  {(['join', 'create'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setFamilyMode(m)}
+                      style={{
+                        flex: 1,
+                        padding: '8px 0',
+                        borderRadius: 10,
+                        border: `1px solid ${
+                          familyMode === m ? 'var(--sage)' : 'var(--border)'
+                        }`,
+                        cursor: 'pointer',
+                        fontWeight: 700,
+                        fontSize: 12,
+                        background:
+                          familyMode === m ? 'var(--sage-bg)' : 'var(--surface)',
+                        color:
+                          familyMode === m
+                            ? 'var(--sage)'
+                            : 'var(--text-secondary)',
+                      }}
+                    >
+                      {m === 'join' ? 'Join with code' : 'Create new family'}
+                    </button>
+                  ))}
+                </div>
+
+                {familyMode === 'join' ? (
+                  <input
+                    className="input"
+                    placeholder="6-digit family code (e.g. 9624B3)"
+                    value={inviteCode}
+                    onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+                    style={{ letterSpacing: 2, fontWeight: 700 }}
+                  />
+                ) : (
+                  <input
+                    className="input"
+                    placeholder="Family name (e.g. Nair Family)"
+                    value={familyName}
+                    onChange={(e) => setFamilyName(e.target.value)}
+                  />
+                )}
+              </div>
+            )}
+
             <button className="btn btn-primary" type="submit" disabled={loading}>
               {loading
                 ? 'Please wait...'
                 : authMode === 'signin'
                 ? 'Sign in to family'
-                : 'Create account'}
+                : familyMode === 'join'
+                ? 'Create account & join family'
+                : 'Create account & get code'}
             </button>
+
+            {authMode === 'signin' && (
+              <button
+                type="button"
+                onClick={handleForgotPassword}
+                disabled={loading}
+                style={{
+                  width: '100%',
+                  marginTop: 12,
+                  background: 'transparent',
+                  border: 'none',
+                  color: 'var(--text-secondary)',
+                  fontSize: 13,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Forgot password?
+              </button>
+            )}
           </form>
 
           {/* 3-Step Visual Guide */}
@@ -505,8 +628,8 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {[
                 { num: '1', text: 'Create your account with name & mobile number' },
-                { num: '2', text: 'Create a family to get your 6-digit invite code' },
-                { num: '3', text: 'Share the code with your 3 family members to join' },
+                { num: '2', text: 'Join with an existing 6-digit code or create a family' },
+                { num: '3', text: 'Share the code with up to 4 family members' },
               ].map((item) => (
                 <div
                   key={item.num}
@@ -542,7 +665,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
       {step === 'family' && (
         <form className="card" onSubmit={handleFamilySubmit}>
           <h2 style={{ margin: '0 0 14px', fontSize: 20 }}>
-            Set up your family circle
+            Join or create your family
           </h2>
           <div
             style={{
@@ -554,7 +677,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
               marginBottom: 16,
             }}
           >
-            {(['create', 'join'] as const).map((m) => (
+            {(['join', 'create'] as const).map((m) => (
               <button
                 key={m}
                 type="button"
@@ -575,7 +698,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                       : 'var(--text-secondary)',
                 }}
               >
-                {m === 'create' ? 'Create family' : 'Join with code'}
+                {m === 'join' ? 'Join with code' : 'Create family'}
               </button>
             ))}
           </div>
@@ -608,7 +731,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
           ) : (
             <input
               className="input"
-              placeholder="6-character invite code"
+              placeholder="6-digit family code (e.g. 9624B3)"
               value={inviteCode}
               onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
               style={{ marginBottom: 14, letterSpacing: 2, fontWeight: 700 }}
