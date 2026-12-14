@@ -146,9 +146,11 @@ export function HomeView({
   async function handleSafe() {
     setBusy(true);
     try {
-      await sendCheckin(profile, 'okay');
+      const res = await sendCheckin(profile, 'okay');
       await onRefresh();
-      showToast('Family notified you are safe');
+      showToast(res.error ? res.error : 'Family notified you are safe');
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Could not send check-in');
     } finally {
       setBusy(false);
     }

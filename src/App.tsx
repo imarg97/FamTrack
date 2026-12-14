@@ -62,13 +62,17 @@ export function App() {
 
   const refreshData = useCallback(async () => {
     if (!profile) return;
-    const data = await fetchDashboardData(profile);
-    setFamilyInfo(data.familyInfo);
-    setLocations(data.locations);
-    setRoutePoints(data.routePoints);
-    setJourneys(data.journeys);
-    setCheckins(data.checkins);
-    setAlerts(data.alerts);
+    try {
+      const data = await fetchDashboardData(profile);
+      setFamilyInfo(data.familyInfo);
+      setLocations(data.locations);
+      setRoutePoints(data.routePoints);
+      setJourneys(data.journeys);
+      setCheckins(data.checkins);
+      setAlerts(data.alerts);
+    } catch {
+      // Keep last known UI state on transient network error
+    }
   }, [profile]);
 
   useEffect(() => {
