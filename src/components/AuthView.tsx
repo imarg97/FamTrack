@@ -139,6 +139,47 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
           password,
         });
         if (error) {
+          // If the user already registered (e.g. retrying after a failed family code), sign them in seamlessly
+          if (error.message.toLowerCase().includes('already registered')) {
+            const { data: signInData, error: signInErr } =
+              await supabase.auth.signInWithPassword({
+                email: email.trim(),
+                password,
+              });
+            if (signInErr || !signInData.user) {
+              setErrorMsg(
+                'Account already exists. Switch to "Sign in" with your password.'
+              );
+              return;
+            }
+            const { data: existingMember } = await supabase
+              .from('family_members')
+              .select(
+                'family_id, device_id, display_name, phone, member_role, sharing_paused'
+              )
+              .eq('user_id', signInData.user.id)
+              .maybeSingle();
+
+            if (existingMember) {
+              onAuthenticated({
+                userId: signInData.user.id,
+                familyId: String(existingMember.family_id),
+                deviceId: String(existingMember.device_id),
+                displayName: String(existingMember.display_name),
+                phone: existingMember.phone ? String(existingMember.phone) : '',
+                memberRole:
+                  existingMember.member_role === 'parent' ||
+                  existingMember.member_role === 'caregiver'
+                    ? existingMember.member_role
+                    : 'both',
+                sharingPaused: Boolean(existingMember.sharing_paused),
+                isDemo: false,
+              });
+              return;
+            }
+            await completeFamilySetup(signInData.user.id);
+            return;
+          }
           setErrorMsg(error.message);
           return;
         }
