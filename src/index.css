@@ -1,0 +1,190 @@
+@import 'leaflet/dist/leaflet.css';
+
+:root {
+  --bg: #111317;
+  --surface: #1a1c20;
+  --surface-mid: #1e2024;
+  --surface-high: #282a2e;
+  --border: rgba(80, 69, 59, 0.4);
+  --text-primary: #e2e2e7;
+  --text-secondary: #d4c4b7;
+  --text-muted: #9c8e82;
+  --primary: #d4a373;
+  --primary-bright: #f2be8c;
+  --on-primary: #2c1600;
+  --sage: #a6d0b3;
+  --sage-bg: rgba(42, 81, 58, 0.32);
+  --danger-bg: rgba(147, 0, 10, 0.55);
+  --danger-text: #ffdad6;
+  --danger-border: rgba(255, 181, 179, 0.3);
+  --danger-icon: #ffb5b3;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text-primary);
+  font-family: 'Atkinson Hyperlegible Next', -apple-system, BlinkMacSystemFont,
+    'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+.font-headline {
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.material-symbols-outlined {
+  font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+  user-select: none;
+}
+
+.icon-filled {
+  font-variation-settings: 'FILL' 1, 'wght' 500, 'GRAD' 0, 'opsz' 24;
+}
+
+@keyframes gentle-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.5;
+    transform: scale(0.9);
+  }
+}
+
+.pulse-sage {
+  animation: gentle-pulse 3s ease-in-out infinite;
+}
+
+.app-shell {
+  max-width: 480px;
+  margin: 0 auto;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.scroll-area {
+  flex: 1;
+  padding: 14px 22px 104px;
+  overflow-y: auto;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  padding: 24px;
+  margin-bottom: 18px;
+}
+
+.btn {
+  border: none;
+  border-radius: 9999px;
+  min-height: 56px;
+  padding: 15px 22px;
+  font-family: 'Atkinson Hyperlegible Next', sans-serif;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  transition: transform 0.15s ease, opacity 0.15s ease, background 0.2s ease;
+}
+
+.btn:active {
+  transform: scale(0.97);
+}
+
+.btn-primary {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.btn-secondary {
+  background: var(--surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+}
+
+.btn-danger {
+  background: var(--danger-bg);
+  color: var(--danger-text);
+  border: 1px solid var(--danger-border);
+}
+
+.input {
+  width: 100%;
+  height: 54px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 0 16px;
+  font-family: inherit;
+  font-size: 16px;
+  color: var(--text-primary);
+  outline: none;
+}
+
+.input:focus {
+  border-color: var(--primary);
+}
+
+.tab-bar {
+  position: fixed;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100%;
+  max-width: 480px;
+  display: flex;
+  justify-content: space-around;
+  align-items: center;
+  background: var(--surface-mid);
+  border-top: 1px solid var(--border);
+  padding: 8px 16px calc(8px + env(safe-area-inset-bottom));
+  z-index: 1000;
+}
+
+.tab-item {
+  background: transparent;
+  border: none;
+  border-radius: 16px;
+  padding: 8px 20px;
+  min-height: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.tab-item.active {
+  background: var(--primary);
+  color: var(--on-primary);
+}

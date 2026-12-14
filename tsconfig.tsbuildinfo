@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/types.ts","./src/vite-env.d.ts","./src/components/authview.tsx","./src/components/familyview.tsx","./src/components/homeview.tsx","./src/components/mapview.tsx","./src/services/famtrackapi.ts","./src/services/gps.ts","./src/services/notifications.ts","./src/services/supabase.ts"],"version":"5.9.3"}
