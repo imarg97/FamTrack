@@ -107,7 +107,14 @@ export function saveFamilyContactPhone(
 export function loadSavedProfile(): UserProfile | null {
   try {
     const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as UserProfile) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as UserProfile;
+    // Clear stale offline demo sessions once Supabase is live
+    if (parsed.isDemo && isSupabaseConfigured) {
+      localStorage.removeItem(PROFILE_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
