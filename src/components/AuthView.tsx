@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { saveFamilyContactPhone } from '../services/famtrackApi';
 import { isSupabaseConfigured, supabase } from '../services/supabase';
 import { MemberRole, UserProfile } from '../types';
@@ -8,7 +8,7 @@ interface AuthViewProps {
 }
 
 export function AuthView({ onAuthenticated }: AuthViewProps) {
-  const [step, setStep] = useState<'auth' | 'family' | 'created_code'>('auth');
+  const [step, setStep] = useState<'auth' | 'family' | 'created_code' | 'reset_password'>('auth');
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
   const [familyMode, setFamilyMode] = useState<'join' | 'create'>('join');
 
@@ -27,6 +27,17 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setStep('reset_password');
+      }
+    });
+    return () => {
+      sub.subscription.unsubscribe();
+    };
+  }, []);
 
   async function completeFamilySetup(userId: string) {
     const deviceId = `web-${userId.slice(0, 8)}`;
@@ -212,12 +223,37 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
     }
     setLoading(true);
     try {
-      const { error } = await supabase.auth.resetPasswordForEmail(email.trim());
+      const { error } = await supabase.auth.resetPasswordForEmail(
+        email.trim(),
+        { redirectTo: window.location.origin }
+      );
       if (error) {
         setErrorMsg(error.message);
         return;
       }
       setInfoMsg('Password reset link sent to your email.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleUpdatePassword(e: React.FormEvent) {
+    e.preventDefault();
+    setErrorMsg(null);
+    if (password.length < 6) {
+      setErrorMsg('New password must be at least 6 characters.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password });
+      if (error) {
+        setErrorMsg(error.message);
+        return;
+      }
+      setInfoMsg('Password updated! You can now sign in.');
+      setStep('auth');
+      setAuthMode('signin');
     } finally {
       setLoading(false);
     }
@@ -770,6 +806,23 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
               : familyMode === 'create'
               ? 'Create family & get code'
               : 'Join family'}
+          </button>
+        </form>
+      )}
+
+      {step === 'reset_password' && (
+        <form className="card" onSubmit={handleUpdatePassword}>
+          <h2 style={{ margin: '0 0 12px', fontSize: 20 }}>Set new password</h2>
+          <input
+            className="input"
+            type="password"
+            placeholder="New password (6+ characters)"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            style={{ marginBottom: 16 }}
+          />
+          <button className="btn btn-primary" type="submit" disabled={loading}>
+            {loading ? 'Updating...' : 'Save new password'}
           </button>
         </form>
       )}
