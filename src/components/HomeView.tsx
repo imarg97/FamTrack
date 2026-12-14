@@ -2,12 +2,20 @@ import { useState } from 'react';
 import {
   confirmArrival,
   formatTravelModeLabel,
+  loadFamilyContacts,
+  saveFamilyContactPhone,
   sendCheckin,
   sendSosAlert,
   startTrip,
 } from '../services/famtrackApi';
 import { requestNotificationPermission } from '../services/notifications';
-import { Journey, Language, TravelMode, UserProfile } from '../types';
+import {
+  FamilyContact,
+  Journey,
+  Language,
+  TravelMode,
+  UserProfile,
+} from '../types';
 
 interface HomeViewProps {
   profile: UserProfile;
@@ -33,8 +41,7 @@ function loadRecentPlaces(): string[] {
     const raw = localStorage.getItem(RECENT_PLACES_KEY);
     if (!raw) return DEFAULT_DESTINATIONS;
     const saved = JSON.parse(raw) as string[];
-    const merged = [...saved, ...DEFAULT_DESTINATIONS];
-    return Array.from(new Set(merged)).slice(0, 8);
+    return Array.from(new Set([...saved, ...DEFAULT_DESTINATIONS])).slice(0, 8);
   } catch {
     return DEFAULT_DESTINATIONS;
   }
@@ -55,6 +62,7 @@ function saveCustomPlace(place: string): string[] {
   }
   return next;
 }
+
 const TRAVEL_MODES: { key: TravelMode; label: string; icon: string }[] = [
   { key: 'walk', label: 'Walk', icon: 'directions_walk' },
   { key: 'drive', label: 'Car / Bike', icon: 'directions_car' },
@@ -76,6 +84,12 @@ export function HomeView({
   const [travelMode, setTravelMode] = useState<TravelMode>('train');
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [showCallSheet, setShowCallSheet] = useState(false);
+  const [contacts, setContacts] = useState<FamilyContact[]>(() =>
+    loadFamilyContacts()
+  );
+  const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [phoneInput, setPhoneInput] = useState('');
   const [notifGranted, setNotifGranted] = useState(
     typeof window !== 'undefined' &&
       'Notification' in window &&
@@ -100,13 +114,12 @@ export function HomeView({
     setBusy(true);
     try {
       setPlaces(saveCustomPlace(dest));
-      const res = await startTrip(profile, dest, travelMode, 60);
+      await startTrip(profile, dest, travelMode, 60, (err) => {
+        if (err) setToast(err);
+        void onRefresh();
+      });
       await onRefresh();
-      if (res.gpsError) {
-        showToast(res.gpsError);
-      } else {
-        showToast(`Started (${formatTravelModeLabel(travelMode)}) to ${dest}`);
-      }
+      showToast(`Started (${formatTravelModeLabel(travelMode)}) to ${dest}`);
     } finally {
       setBusy(false);
     }
@@ -116,7 +129,9 @@ export function HomeView({
     if (!activeJourney) return;
     setBusy(true);
     try {
-      await confirmArrival(profile, activeJourney);
+      await confirmArrival(profile, activeJourney, () => {
+        void onRefresh();
+      });
       await onRefresh();
       showToast(`Notified family: reached ${activeJourney.destinationLabel}`);
     } finally {
@@ -124,19 +139,37 @@ export function HomeView({
     }
   }
 
-  async function handleQuick(action: 'okay' | 'call_me') {
+  async function handleSafe() {
     setBusy(true);
     try {
-      await sendCheckin(profile, action);
+      await sendCheckin(profile, 'okay');
       await onRefresh();
-      showToast(
-        action === 'okay'
-          ? 'Family notified you are safe'
-          : 'Call request sent to family'
-      );
+      showToast('Family notified you are safe');
     } finally {
       setBusy(false);
     }
+  }
+
+  function handleDial(contact: FamilyContact) {
+    if (!contact.phone) {
+      setEditingUserId(contact.userId);
+      setPhoneInput('');
+      return;
+    }
+    void sendCheckin(profile, 'call_me').then(() => onRefresh());
+    window.location.href = `tel:${contact.phone}`;
+  }
+
+  function handleSaveContactPhone(contact: FamilyContact) {
+    if (!phoneInput.trim()) return;
+    const updated = saveFamilyContactPhone(
+      contact.userId,
+      contact.displayName,
+      phoneInput
+    );
+    setContacts(updated);
+    setEditingUserId(null);
+    setPhoneInput('');
   }
 
   async function handleSos() {
@@ -156,6 +189,8 @@ export function HomeView({
       setBusy(false);
     }
   }
+
+  const otherMembers = contacts.filter((c) => c.userId !== profile.userId);
 
   return (
     <div className="scroll-area">
@@ -233,7 +268,9 @@ export function HomeView({
             letterSpacing: '-0.015em',
           }}
         >
-          {lang === 'hi' ? `नमस्ते, ${profile.displayName}` : `Hello, ${profile.displayName}`}
+          {lang === 'hi'
+            ? `नमस्ते, ${profile.displayName}`
+            : `Hello, ${profile.displayName}`}
         </h1>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
@@ -249,7 +286,9 @@ export function HomeView({
               padding: '7px 14px',
               borderRadius: 9999,
               border: 'none',
-              background: profile.sharingPaused ? 'var(--surface-high)' : 'var(--sage-bg)',
+              background: profile.sharingPaused
+                ? 'var(--surface-high)'
+                : 'var(--sage-bg)',
               color: profile.sharingPaused ? 'var(--text-secondary)' : 'var(--sage)',
               fontSize: 13,
               fontWeight: 600,
@@ -262,7 +301,9 @@ export function HomeView({
                 width: 9,
                 height: 9,
                 borderRadius: 9999,
-                background: profile.sharingPaused ? 'var(--warning)' : 'var(--sage)',
+                background: profile.sharingPaused
+                  ? 'var(--warning)'
+                  : 'var(--sage)',
               }}
             />
             <span>
@@ -317,7 +358,10 @@ export function HomeView({
               justifyContent: 'center',
             }}
           >
-            <span className="material-symbols-outlined icon-filled" style={{ fontSize: 34 }}>
+            <span
+              className="material-symbols-outlined icon-filled"
+              style={{ fontSize: 34 }}
+            >
               {activeJourney.travelMode === 'train'
                 ? 'train'
                 : activeJourney.travelMode === 'drive'
@@ -329,15 +373,30 @@ export function HomeView({
           </div>
 
           <div>
-            <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--sage)', marginBottom: 4 }}>
+            <div
+              style={{
+                fontSize: 13,
+                fontWeight: 700,
+                color: gpsError ? 'var(--danger-icon)' : 'var(--sage)',
+                marginBottom: 4,
+              }}
+            >
               {gpsError
                 ? gpsError
-                : `Live GPS: ${gpsPointCount} point${gpsPointCount === 1 ? '' : 's'} recorded · ${formatTravelModeLabel(activeJourney.travelMode)}`}
+                : `Live GPS: ${gpsPointCount} point${
+                    gpsPointCount === 1 ? '' : 's'
+                  } recorded · ${formatTravelModeLabel(activeJourney.travelMode)}`}
             </div>
             <h2 style={{ margin: 0, fontSize: 26, fontWeight: 600 }}>
               Heading to {activeJourney.destinationLabel}
             </h2>
-            <p style={{ margin: '6px 0 0', color: 'var(--text-secondary)', fontSize: 15 }}>
+            <p
+              style={{
+                margin: '6px 0 0',
+                color: 'var(--text-secondary)',
+                fontSize: 15,
+              }}
+            >
               Started at{' '}
               {new Date(activeJourney.startedAt).toLocaleTimeString([], {
                 hour: 'numeric',
@@ -364,8 +423,14 @@ export function HomeView({
             {lang === 'hi' ? 'कहाँ जा रहे हैं?' : 'Heading out?'}
           </div>
 
-          {/* Destination chips */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 8,
+              marginBottom: 12,
+            }}
+          >
             {places.map((place) => {
               const active = destination === place;
               return (
@@ -376,9 +441,15 @@ export function HomeView({
                   style={{
                     padding: '8px 14px',
                     borderRadius: 9999,
-                    border: `1px solid ${active ? 'var(--primary)' : 'var(--border)'}`,
-                    background: active ? 'rgba(212, 163, 115, 0.16)' : 'var(--surface-mid)',
-                    color: active ? 'var(--primary-bright)' : 'var(--text-secondary)',
+                    border: `1px solid ${
+                      active ? 'var(--primary)' : 'var(--border)'
+                    }`,
+                    background: active
+                      ? 'rgba(212, 163, 115, 0.16)'
+                      : 'var(--surface-mid)',
+                    color: active
+                      ? 'var(--primary-bright)'
+                      : 'var(--text-secondary)',
                     fontSize: 14,
                     fontWeight: 600,
                     cursor: 'pointer',
@@ -398,8 +469,14 @@ export function HomeView({
             style={{ marginBottom: 14 }}
           />
 
-          {/* Travel Mode */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, marginBottom: 18 }}>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(4, 1fr)',
+              gap: 8,
+              marginBottom: 18,
+            }}
+          >
             {TRAVEL_MODES.map((m) => {
               const active = travelMode === m.key;
               return (
@@ -410,7 +487,9 @@ export function HomeView({
                   style={{
                     padding: '10px 4px',
                     borderRadius: 14,
-                    border: `1px solid ${active ? 'var(--sage)' : 'var(--border)'}`,
+                    border: `1px solid ${
+                      active ? 'var(--sage)' : 'var(--border)'
+                    }`,
                     background: active ? 'var(--sage-bg)' : 'var(--surface-mid)',
                     color: active ? 'var(--sage)' : 'var(--text-secondary)',
                     display: 'flex',
@@ -422,7 +501,10 @@ export function HomeView({
                     cursor: 'pointer',
                   }}
                 >
-                  <span className="material-symbols-outlined" style={{ fontSize: 20 }}>
+                  <span
+                    className="material-symbols-outlined"
+                    style={{ fontSize: 20 }}
+                  >
                     {m.icon}
                   </span>
                   <span>{m.label}</span>
@@ -446,12 +528,21 @@ export function HomeView({
       )}
 
       {/* Quick Reassurance Row */}
-      <section style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 22 }}>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+      <section
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 12,
+          marginBottom: 18,
+        }}
+      >
+        <div
+          style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}
+        >
           <button
             type="button"
             disabled={busy}
-            onClick={() => handleQuick('okay')}
+            onClick={handleSafe}
             style={{
               minHeight: 84,
               borderRadius: 20,
@@ -479,13 +570,14 @@ export function HomeView({
 
           <button
             type="button"
-            disabled={busy}
-            onClick={() => handleQuick('call_me')}
+            onClick={() => setShowCallSheet((s) => !s)}
             style={{
               minHeight: 84,
               borderRadius: 20,
-              background: 'var(--surface)',
-              border: '1px solid var(--border)',
+              background: showCallSheet ? 'var(--surface-high)' : 'var(--surface)',
+              border: `1px solid ${
+                showCallSheet ? 'var(--primary)' : 'var(--border)'
+              }`,
               color: 'var(--text-primary)',
               display: 'flex',
               flexDirection: 'column',
@@ -503,9 +595,122 @@ export function HomeView({
             >
               call
             </span>
-            <span>Ask to call</span>
+            <span>Call family</span>
           </button>
         </div>
+
+        {/* Direct Call Picker */}
+        {showCallSheet && (
+          <div className="card" style={{ padding: 16, marginBottom: 4 }}>
+            <div
+              style={{
+                fontSize: 14,
+                fontWeight: 700,
+                color: 'var(--text-secondary)',
+                marginBottom: 10,
+              }}
+            >
+              Tap to call directly
+            </div>
+            {otherMembers.map((c) => (
+              <div
+                key={c.userId}
+                style={{
+                  padding: '10px 0',
+                  borderBottom: '1px solid rgba(234, 230, 223, 0.08)',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 10,
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 15 }}>
+                      {c.displayName}
+                    </div>
+                    <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                      {c.phone ? c.phone : 'No number saved yet'}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingUserId(
+                          editingUserId === c.userId ? null : c.userId
+                        );
+                        setPhoneInput(c.phone);
+                      }}
+                      style={{
+                        background: 'var(--surface-high)',
+                        color: 'var(--text-secondary)',
+                        border: '1px solid var(--border)',
+                        borderRadius: 9999,
+                        padding: '7px 12px',
+                        fontSize: 12,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {c.phone ? 'Edit' : 'Add #'}
+                    </button>
+                    {c.phone && (
+                      <button
+                        type="button"
+                        onClick={() => handleDial(c)}
+                        style={{
+                          background: 'var(--primary)',
+                          color: 'var(--on-primary)',
+                          border: 'none',
+                          borderRadius: 9999,
+                          padding: '7px 14px',
+                          fontSize: 13,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Call
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {editingUserId === c.userId && (
+                  <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                    <input
+                      className="input"
+                      type="tel"
+                      placeholder="+91 98..."
+                      value={phoneInput}
+                      onChange={(e) => setPhoneInput(e.target.value)}
+                      style={{ height: 42, fontSize: 14 }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleSaveContactPhone(c)}
+                      style={{
+                        background: 'var(--sage-bg)',
+                        color: 'var(--sage)',
+                        border: '1px solid var(--sage)',
+                        borderRadius: 12,
+                        padding: '0 14px',
+                        fontWeight: 700,
+                        fontSize: 13,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Save
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
 
         {toast && (
           <div

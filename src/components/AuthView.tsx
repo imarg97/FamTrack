@@ -1,5 +1,9 @@
 import { useState } from 'react';
-import { FAMILY_PRESETS } from '../services/famtrackApi';
+import {
+  FAMILY_PRESETS,
+  loadFamilyContacts,
+  saveFamilyContactPhone,
+} from '../services/famtrackApi';
 import { isSupabaseConfigured, supabase } from '../services/supabase';
 import { MemberRole, UserProfile } from '../types';
 
@@ -15,6 +19,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [phone, setPhone] = useState('');
   const [familyName, setFamilyName] = useState('');
   const [inviteCode, setInviteCode] = useState('');
   const [role, setRole] = useState<MemberRole>('both');
@@ -320,28 +325,51 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
 
       <div className="card" style={{ marginTop: 6 }}>
         <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 10 }}>
-          Quick family test (one-tap sign in)
+          Sign in on this phone (one-time)
         </div>
+        <input
+          className="input"
+          type="tel"
+          placeholder="Your mobile number (for family Call button)"
+          value={phone}
+          onChange={(e) => setPhone(e.target.value)}
+          style={{ marginBottom: 12 }}
+        />
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-          {FAMILY_PRESETS.map((member) => (
-            <button
-              key={member.userId}
-              type="button"
-              onClick={() => onAuthenticated(member)}
-              style={{
-                background: 'var(--surface-high)',
-                border: '1px solid var(--border)',
-                borderRadius: 12,
-                padding: '12px 10px',
-                color: 'var(--text-primary)',
-                fontWeight: 600,
-                fontSize: 14,
-                cursor: 'pointer',
-              }}
-            >
-              {member.displayName}
-            </button>
-          ))}
+          {FAMILY_PRESETS.map((member) => {
+            const existing = loadFamilyContacts().find(
+              (c) => c.userId === member.userId
+            );
+            return (
+              <button
+                key={member.userId}
+                type="button"
+                onClick={() => {
+                  const chosenPhone = phone.trim() || existing?.phone || '';
+                  if (chosenPhone) {
+                    saveFamilyContactPhone(
+                      member.userId,
+                      member.displayName,
+                      chosenPhone
+                    );
+                  }
+                  onAuthenticated({ ...member, phone: chosenPhone });
+                }}
+                style={{
+                  background: 'var(--surface-high)',
+                  border: '1px solid var(--border)',
+                  borderRadius: 12,
+                  padding: '12px 10px',
+                  color: 'var(--text-primary)',
+                  fontWeight: 600,
+                  fontSize: 14,
+                  cursor: 'pointer',
+                }}
+              >
+                {member.displayName}
+              </button>
+            );
+          })}
         </div>
       </div>
     </div>

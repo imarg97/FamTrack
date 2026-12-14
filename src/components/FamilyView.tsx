@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   acknowledgeAlert,
   FAMILY_PRESETS,
@@ -32,12 +33,13 @@ export function FamilyView({
   onSwitchDemoMember,
   onSignOut,
 }: FamilyViewProps) {
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
   async function handleAcknowledge(id: string) {
     await acknowledgeAlert(profile, id);
     await onRefresh();
   }
 
-  // In demo mode, show all 4 family members (Anurag, Abhiram, Gangadharan, Jalaja)
   const displayMembers = profile.isDemo
     ? FAMILY_PRESETS.map((preset) => {
         const loc = locations.find((l) => l.userId === preset.userId) ?? null;
@@ -80,10 +82,23 @@ export function FamilyView({
         }}
       >
         <div>
-          <h1 style={{ margin: 0, fontSize: 28, fontWeight: 600, letterSpacing: '-0.015em' }}>
+          <h1
+            style={{
+              margin: 0,
+              fontSize: 28,
+              fontWeight: 600,
+              letterSpacing: '-0.015em',
+            }}
+          >
             Family
           </h1>
-          <p style={{ margin: '4px 0 0', fontSize: 15, color: 'var(--text-secondary)' }}>
+          <p
+            style={{
+              margin: '4px 0 0',
+              fontSize: 15,
+              color: 'var(--text-secondary)',
+            }}
+          >
             Live trips and arrivals
           </p>
         </div>
@@ -112,10 +127,23 @@ export function FamilyView({
 
       {profile.isDemo && (
         <div className="card" style={{ padding: 16 }}>
-          <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 10 }}>
+          <div
+            style={{
+              fontSize: 13,
+              fontWeight: 700,
+              color: 'var(--text-secondary)',
+              marginBottom: 10,
+            }}
+          >
             Switch phone view (Demo)
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(4, 1fr)',
+              gap: 6,
+            }}
+          >
             {FAMILY_PRESETS.map((m) => {
               const active = m.userId === profile.userId;
               return (
@@ -126,9 +154,15 @@ export function FamilyView({
                   style={{
                     padding: '8px 4px',
                     borderRadius: 10,
-                    border: `1px solid ${active ? 'var(--primary)' : 'var(--border)'}`,
-                    background: active ? 'rgba(212, 163, 115, 0.16)' : 'var(--surface-mid)',
-                    color: active ? 'var(--primary-bright)' : 'var(--text-secondary)',
+                    border: `1px solid ${
+                      active ? 'var(--primary)' : 'var(--border)'
+                    }`,
+                    background: active
+                      ? 'rgba(212, 163, 115, 0.16)'
+                      : 'var(--surface-mid)',
+                    color: active
+                      ? 'var(--primary-bright)'
+                      : 'var(--text-secondary)',
                     fontSize: 12,
                     fontWeight: 700,
                     cursor: 'pointer',
@@ -146,12 +180,27 @@ export function FamilyView({
         <div
           key={a.id}
           className="card"
-          style={{ background: 'var(--danger-bg)', borderColor: 'var(--danger-border)' }}
+          style={{
+            background: 'var(--danger-bg)',
+            borderColor: 'var(--danger-border)',
+          }}
         >
-          <div style={{ fontWeight: 700, fontSize: 17, color: 'var(--danger-text)' }}>
+          <div
+            style={{
+              fontWeight: 700,
+              fontSize: 17,
+              color: 'var(--danger-text)',
+            }}
+          >
             {a.triggeredByName} asked for urgent help
           </div>
-          <div style={{ fontSize: 14, color: 'var(--text-secondary)', margin: '6px 0 14px' }}>
+          <div
+            style={{
+              fontSize: 14,
+              color: 'var(--text-secondary)',
+              margin: '6px 0 14px',
+            }}
+          >
             Sent at{' '}
             {new Date(a.createdAt).toLocaleTimeString([], {
               hour: 'numeric',
@@ -170,7 +219,14 @@ export function FamilyView({
         </div>
       ))}
 
-      <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 12 }}>
+      <div
+        style={{
+          fontSize: 14,
+          fontWeight: 700,
+          color: 'var(--text-secondary)',
+          marginBottom: 12,
+        }}
+      >
         Family members
       </div>
 
@@ -193,9 +249,22 @@ export function FamilyView({
           : 'No trip started yet';
 
         return (
-          <div key={m.userId} className="card" style={{ padding: 18, marginBottom: 12 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div className="font-headline" style={{ fontWeight: 600, fontSize: 18 }}>
+          <div
+            key={m.userId}
+            className="card"
+            style={{ padding: 18, marginBottom: 12 }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
+            >
+              <div
+                className="font-headline"
+                style={{ fontWeight: 600, fontSize: 18 }}
+              >
                 {m.displayName}
               </div>
               <span
@@ -213,56 +282,130 @@ export function FamilyView({
                 {badgeText}
               </span>
             </div>
-            <div style={{ fontSize: 14, color: 'var(--text-secondary)', marginTop: 8 }}>
+            <div
+              style={{
+                fontSize: 14,
+                color: 'var(--text-secondary)',
+                marginTop: 8,
+              }}
+            >
               {detailText}
             </div>
           </div>
         );
       })}
 
-      <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-secondary)', margin: '20px 0 12px' }}>
-        Recent activity
+      <div
+        style={{
+          fontSize: 14,
+          fontWeight: 700,
+          color: 'var(--text-secondary)',
+          margin: '20px 0 12px',
+        }}
+      >
+        Recent activity (tap for details)
       </div>
 
       {checkins.length === 0 ? (
-        <div className="card" style={{ color: 'var(--text-secondary)', fontSize: 15 }}>
-          Arrivals and check-ins will appear here.
+        <div
+          className="card"
+          style={{ color: 'var(--text-secondary)', fontSize: 15 }}
+        >
+          Trip starts, arrivals, and check-ins will appear here.
         </div>
       ) : (
-        <div className="card" style={{ padding: '6px 20px' }}>
-          {checkins.slice(0, 10).map((c, idx) => (
-            <div
-              key={c.id}
-              style={{
-                padding: '14px 0',
-                borderBottom:
-                  idx === Math.min(checkins.length, 10) - 1
-                    ? 'none'
-                    : '1px solid rgba(234, 230, 223, 0.08)',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: 12,
-              }}
-            >
-              <div style={{ fontSize: 15, color: 'var(--text-secondary)' }}>
-                <strong style={{ color: 'var(--text-primary)' }}>{c.displayName}</strong>{' '}
-                {c.actionType === 'reached'
-                  ? `reached ${c.note ?? 'destination'}`
-                  : c.actionType === 'okay'
-                  ? 'sent "I\'m safe"'
-                  : c.actionType === 'call_me'
-                  ? 'asked for a call'
-                  : 'asked for urgent help'}
+        <div className="card" style={{ padding: '6px 18px' }}>
+          {checkins.slice(0, 12).map((c, idx) => {
+            const isExpanded = expandedId === c.id;
+            const actionSummary =
+              c.actionType === 'started'
+                ? `started (${formatTravelModeLabel(c.travelMode)}) to ${
+                    c.note ?? 'destination'
+                  }`
+                : c.actionType === 'reached'
+                ? `reached ${c.note ?? 'destination'}`
+                : c.actionType === 'okay'
+                ? 'sent "I\'m safe"'
+                : c.actionType === 'call_me'
+                ? 'placed a family call'
+                : 'asked for urgent help';
+
+            return (
+              <div
+                key={c.id}
+                style={{
+                  borderBottom:
+                    idx === Math.min(checkins.length, 12) - 1
+                      ? 'none'
+                      : '1px solid rgba(234, 230, 223, 0.08)',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setExpandedId(isExpanded ? null : c.id)}
+                  style={{
+                    width: '100%',
+                    background: 'transparent',
+                    border: 'none',
+                    padding: '14px 0',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 12,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <div style={{ fontSize: 15, color: 'var(--text-secondary)' }}>
+                    <strong style={{ color: 'var(--text-primary)' }}>
+                      {c.displayName}
+                    </strong>{' '}
+                    {actionSummary}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 13,
+                      color: 'var(--text-muted)',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {new Date(c.createdAt).toLocaleTimeString([], {
+                      hour: 'numeric',
+                      minute: '2-digit',
+                    })}
+                  </div>
+                </button>
+
+                {isExpanded && (
+                  <div
+                    style={{
+                      background: 'var(--surface-mid)',
+                      borderRadius: 12,
+                      padding: '10px 12px',
+                      marginBottom: 12,
+                      fontSize: 13,
+                      color: 'var(--text-secondary)',
+                      lineHeight: '20px',
+                    }}
+                  >
+                    <div>
+                      Time: {new Date(c.createdAt).toLocaleString()}
+                    </div>
+                    {c.note && <div>Place: {c.note}</div>}
+                    {c.latitude != null && c.longitude != null ? (
+                      <div style={{ marginTop: 4 }}>
+                        GPS: {c.latitude.toFixed(5)}, {c.longitude.toFixed(5)}
+                      </div>
+                    ) : (
+                      <div style={{ color: 'var(--text-muted)' }}>
+                        GPS: Not attached to this event
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
-              <div style={{ fontSize: 13, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-                {new Date(c.createdAt).toLocaleTimeString([], {
-                  hour: 'numeric',
-                  minute: '2-digit',
-                })}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 

@@ -1,6 +1,7 @@
 import {
   CheckinItem,
   EmergencyAlert,
+  FamilyContact,
   GpsFix,
   Journey,
   MemberLocation,
@@ -14,6 +15,7 @@ import { isSupabaseConfigured, supabase } from './supabase';
 
 const DEMO_STORAGE_KEY = 'famtrack_web_demo_v2';
 const PROFILE_STORAGE_KEY = 'famtrack_active_profile_v1';
+const CONTACTS_STORAGE_KEY = 'famtrack_contacts_v1';
 
 export const FAMILY_PRESETS: UserProfile[] = [
   {
@@ -64,6 +66,41 @@ export function saveSavedProfile(profile: UserProfile | null): void {
   } catch {
     // ignore
   }
+}
+
+export function loadFamilyContacts(): FamilyContact[] {
+  try {
+    const raw = localStorage.getItem(CONTACTS_STORAGE_KEY);
+    if (raw) return JSON.parse(raw) as FamilyContact[];
+  } catch {
+    // ignore
+  }
+  return FAMILY_PRESETS.map((p) => ({
+    userId: p.userId,
+    displayName: p.displayName,
+    phone: '',
+  }));
+}
+
+export function saveFamilyContactPhone(
+  userId: string,
+  displayName: string,
+  phone: string
+): FamilyContact[] {
+  const current = loadFamilyContacts();
+  const idx = current.findIndex((c) => c.userId === userId);
+  const cleaned = phone.trim();
+  if (idx >= 0) {
+    current[idx] = { ...current[idx], displayName, phone: cleaned };
+  } else {
+    current.push({ userId, displayName, phone: cleaned });
+  }
+  try {
+    localStorage.setItem(CONTACTS_STORAGE_KEY, JSON.stringify(current));
+  } catch {
+    // ignore
+  }
+  return [...current];
 }
 
 export function loadSavedProfile(): UserProfile | null {
@@ -212,27 +249,41 @@ export async function startTrip(
   profile: UserProfile,
   destinationLabel: string,
   travelMode: TravelMode,
-  durationMinutes = 60
-): Promise<{ journey: Journey; gps: GpsFix | null; gpsError: string | null }> {
-  // Start a clean route for this new trip in demo mode
+  durationMinutes = 60,
+  onGpsDone?: (error: string | null) => void
+): Promise<{ journey: Journey }> {
+  const now = new Date();
+  const expected = new Date(now.getTime() + durationMinutes * 60 * 1000);
+  const title = formatTravelModeLabel(travelMode);
+
+  // Capture GPS asynchronously so the button responds instantaneously
+  void recordGpsCheckin(profile, travelMode).then((res) => {
+    if (!res.fix) {
+      onGpsDone?.(res.error);
+      return;
+    }
+    if (profile.isDemo || !isSupabaseConfigured) {
+      const s = readDemoState();
+      const idx = s.checkins.findIndex(
+        (c) => c.userId === profile.userId && c.actionType === 'started'
+      );
+      if (idx >= 0 && s.checkins[idx].latitude == null) {
+        s.checkins[idx] = {
+          ...s.checkins[idx],
+          latitude: res.fix.latitude,
+          longitude: res.fix.longitude,
+        };
+        writeDemoState(s);
+      }
+    }
+    onGpsDone?.(null);
+  });
+
   if (profile.isDemo || !isSupabaseConfigured) {
     const state = readDemoState();
     state.routePoints = state.routePoints.filter(
       (p) => p.deviceId !== profile.deviceId
     );
-    writeDemoState(state);
-  }
-
-  const { fix: gps, error: gpsError } = await recordGpsCheckin(
-    profile,
-    travelMode
-  );
-  const now = new Date();
-  const expected = new Date(now.getTime() + durationMinutes * 60 * 1000);
-  const title = formatTravelModeLabel(travelMode);
-
-  if (profile.isDemo || !isSupabaseConfigured) {
-    const state = readDemoState();
     const journey: Journey = {
       id: `demo-j-${Date.now()}`,
       userId: profile.userId,
@@ -246,12 +297,27 @@ export async function startTrip(
       confirmedAt: null,
     };
     state.journeys = [journey, ...state.journeys];
+    state.checkins = [
+      {
+        id: `demo-c-${Date.now()}`,
+        userId: profile.userId,
+        displayName: profile.displayName,
+        actionType: 'started',
+        extraMinutes: null,
+        note: destinationLabel,
+        travelMode,
+        latitude: null,
+        longitude: null,
+        createdAt: now.toISOString(),
+      },
+      ...state.checkins,
+    ];
     writeDemoState(state);
     showLocalNotification(
       'FamTrack',
       `${profile.displayName} started (${title}) to ${destinationLabel}`
     );
-    return { journey, gps, gpsError };
+    return { journey };
   }
 
   const { data, error } = await supabase
@@ -275,15 +341,34 @@ export async function startTrip(
     throw new Error(error?.message ?? 'Could not start trip');
   }
 
-  return { journey: mapJourney(data, travelMode), gps, gpsError };
+  return { journey: mapJourney(data, travelMode) };
 }
 
 export async function confirmArrival(
   profile: UserProfile,
-  journey: Journey
-): Promise<GpsFix | null> {
-  const { fix: gps } = await recordGpsCheckin(profile, journey.travelMode);
+  journey: Journey,
+  onGpsDone?: () => void
+): Promise<void> {
   const nowIso = new Date().toISOString();
+
+  // Capture final GPS point in background for instant UI response
+  void recordGpsCheckin(profile, journey.travelMode).then((res) => {
+    if (res.fix && (profile.isDemo || !isSupabaseConfigured)) {
+      const s = readDemoState();
+      const idx = s.checkins.findIndex(
+        (c) => c.userId === profile.userId && c.actionType === 'reached'
+      );
+      if (idx >= 0 && s.checkins[idx].latitude == null) {
+        s.checkins[idx] = {
+          ...s.checkins[idx],
+          latitude: res.fix.latitude,
+          longitude: res.fix.longitude,
+        };
+        writeDemoState(s);
+      }
+    }
+    onGpsDone?.();
+  });
 
   if (profile.isDemo || !isSupabaseConfigured) {
     const state = readDemoState();
@@ -298,6 +383,9 @@ export async function confirmArrival(
         actionType: 'reached',
         extraMinutes: null,
         note: journey.destinationLabel,
+        travelMode: journey.travelMode,
+        latitude: null,
+        longitude: null,
         createdAt: nowIso,
       },
       ...state.checkins,
@@ -307,7 +395,7 @@ export async function confirmArrival(
       'FamTrack Arrival',
       `${profile.displayName} reached ${journey.destinationLabel}`
     );
-    return gps;
+    return;
   }
 
   await supabase
@@ -323,8 +411,6 @@ export async function confirmArrival(
     action_type: 'reached',
     note: journey.destinationLabel,
   });
-
-  return gps;
 }
 
 export async function sendCheckin(

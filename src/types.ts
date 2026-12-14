@@ -7,9 +7,16 @@ export interface UserProfile {
   familyId: string;
   deviceId: string;
   displayName: string;
+  phone?: string;
   memberRole: MemberRole;
   sharingPaused: boolean;
   isDemo: boolean;
+}
+
+export interface FamilyContact {
+  userId: string;
+  displayName: string;
+  phone: string;
 }
 
 export interface GpsFix {
@@ -56,9 +63,12 @@ export interface CheckinItem {
   id: string;
   userId: string;
   displayName: string;
-  actionType: 'okay' | 'reached' | 'running_late' | 'call_me' | 'sos';
+  actionType: 'started' | 'okay' | 'reached' | 'running_late' | 'call_me' | 'sos';
   extraMinutes: number | null;
   note?: string | null;
+  travelMode?: TravelMode;
+  latitude?: number | null;
+  longitude?: number | null;
   createdAt: string;
 }
 
