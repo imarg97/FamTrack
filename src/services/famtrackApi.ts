@@ -156,7 +156,8 @@ function writeDemoState(state: DemoState): void {
 export async function persistGpsFix(
   profile: UserProfile,
   fix: GpsFix,
-  travelMode?: TravelMode
+  travelMode?: TravelMode,
+  journeyId?: string
 ): Promise<void> {
   if (profile.sharingPaused) return;
 
@@ -182,11 +183,12 @@ export async function persistGpsFix(
         deviceId: profile.deviceId,
         userId: profile.userId,
         displayName: profile.displayName,
+        journeyId,
         latitude: fix.latitude,
         longitude: fix.longitude,
         recordedAt: fix.recordedAt,
       },
-    ].slice(-500);
+    ].slice(-1000);
     writeDemoState(state);
     return;
   }
@@ -234,14 +236,15 @@ export async function clearDemoHistory(): Promise<void> {
 
 export async function recordGpsCheckin(
   profile: UserProfile,
-  travelMode?: TravelMode
+  travelMode?: TravelMode,
+  journeyId?: string
 ): Promise<{ fix: GpsFix | null; error: string | null }> {
   if (profile.sharingPaused) {
     return { fix: null, error: 'Location sharing is paused.' };
   }
   const res = await getCurrentPhoneGps();
   if (!res.fix) return res;
-  await persistGpsFix(profile, res.fix, travelMode);
+  await persistGpsFix(profile, res.fix, travelMode, journeyId);
   return res;
 }
 
@@ -255,9 +258,10 @@ export async function startTrip(
   const now = new Date();
   const expected = new Date(now.getTime() + durationMinutes * 60 * 1000);
   const title = formatTravelModeLabel(travelMode);
+  const demoJourneyId = `demo-j-${Date.now()}`;
 
   // Capture GPS asynchronously so the button responds instantaneously
-  void recordGpsCheckin(profile, travelMode).then((res) => {
+  void recordGpsCheckin(profile, travelMode, demoJourneyId).then((res) => {
     if (!res.fix) {
       onGpsDone?.(res.error);
       return;
@@ -281,11 +285,8 @@ export async function startTrip(
 
   if (profile.isDemo || !isSupabaseConfigured) {
     const state = readDemoState();
-    state.routePoints = state.routePoints.filter(
-      (p) => p.deviceId !== profile.deviceId
-    );
     const journey: Journey = {
-      id: `demo-j-${Date.now()}`,
+      id: demoJourneyId,
       userId: profile.userId,
       displayName: profile.displayName,
       title,
@@ -352,7 +353,7 @@ export async function confirmArrival(
   const nowIso = new Date().toISOString();
 
   // Capture final GPS point in background for instant UI response
-  void recordGpsCheckin(profile, journey.travelMode).then((res) => {
+  void recordGpsCheckin(profile, journey.travelMode, journey.id).then((res) => {
     if (res.fix && (profile.isDemo || !isSupabaseConfigured)) {
       const s = readDemoState();
       const idx = s.checkins.findIndex(

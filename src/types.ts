@@ -41,6 +41,7 @@ export interface RoutePoint {
   deviceId: string;
   userId: string;
   displayName: string;
+  journeyId?: string;
   latitude: number;
   longitude: number;
   recordedAt: string;

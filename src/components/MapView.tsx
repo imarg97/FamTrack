@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import {
   clearDemoHistory,
   formatTravelModeLabel,
   recordGpsCheckin,
 } from '../services/famtrackApi';
-import { fetchOsrmFallbackRoute, hasSparseGap } from '../services/routing';
+import { approxDistanceMeters, fetchOsrmFallbackRoute } from '../services/routing';
 import { Journey, MemberLocation, RoutePoint, UserProfile } from '../types';
 
 interface MapViewProps {
@@ -16,7 +16,17 @@ interface MapViewProps {
   onRefresh: () => Promise<void>;
 }
 
-const ROUTE_COLORS = ['#a6d0b3', '#d4a373', '#9ccaff', '#d8b4fe'];
+// High-contrast, colorblind-friendly colors that pop on light OpenStreetMap tiles
+const TRIP_COLORS = ['#2563EB', '#EA580C', '#7C3AED', '#0D9488'];
+const GAP_THRESHOLD_M = 500;
+
+interface TripGroup {
+  key: string;
+  label: string;
+  color: string;
+  points: RoutePoint[];
+  journey?: Journey;
+}
 
 export function MapView({
   profile,
@@ -28,9 +38,62 @@ export function MapView({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
+  const [selectedTripKey, setSelectedTripKey] = useState<string>('all');
   const [routeModeLabel, setRouteModeLabel] = useState<string>(
     'Tap Update GPS or start a trip'
   );
+
+  // Group routePoints into distinct trips (by journeyId, or by >20 min time gap)
+  const tripGroups: TripGroup[] = useMemo(() => {
+    const groups: TripGroup[] = [];
+    const byKey = new Map<string, RoutePoint[]>();
+
+    let autoIdx = 0;
+    let prevPt: RoutePoint | null = null;
+
+    for (const pt of routePoints) {
+      let key = pt.journeyId;
+      if (!key) {
+        if (
+          prevPt &&
+          (prevPt.deviceId !== pt.deviceId ||
+            Date.parse(pt.recordedAt) - Date.parse(prevPt.recordedAt) >
+              20 * 60 * 1000)
+        ) {
+          autoIdx += 1;
+        }
+        key = `${pt.deviceId}-seg-${autoIdx}`;
+      }
+      prevPt = pt;
+
+      const list = byKey.get(key) ?? [];
+      list.push(pt);
+      byKey.set(key, list);
+    }
+
+    let idx = 0;
+    byKey.forEach((pts, key) => {
+      const linkedJourney = journeys.find((j) => j.id === key);
+      const startTime = new Date(pts[0].recordedAt).toLocaleTimeString([], {
+        hour: 'numeric',
+        minute: '2-digit',
+      });
+      const label = linkedJourney
+        ? `To ${linkedJourney.destinationLabel} (${startTime})`
+        : `${pts[0].displayName} (${startTime})`;
+
+      groups.push({
+        key,
+        label,
+        color: TRIP_COLORS[idx % TRIP_COLORS.length],
+        points: pts,
+        journey: linkedJourney,
+      });
+      idx += 1;
+    });
+
+    return groups;
+  }, [routePoints, journeys]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -38,7 +101,7 @@ export function MapView({
     const first = locations[0];
     const map = L.map(containerRef.current, {
       center: first ? [first.latitude, first.longitude] : [28.4595, 77.0266],
-      zoom: first ? 17 : 12,
+      zoom: first ? 16 : 12,
       zoomControl: false,
     });
 
@@ -68,58 +131,117 @@ export function MapView({
       if (!group || !map) return;
       group.clearLayers();
 
-      const pathsByDevice = new Map<string, RoutePoint[]>();
-      routePoints.forEach((pt) => {
-        const list = pathsByDevice.get(pt.deviceId) ?? [];
-        list.push(pt);
-        pathsByDevice.set(pt.deviceId, list);
-      });
+      const visibleGroups =
+        selectedTripKey === 'all'
+          ? tripGroups
+          : tripGroups.filter((g) => g.key === selectedTripKey);
 
-      let colorIdx = 0;
-      const colorByDevice = new Map<string, string>();
-      let usedOsrmFallback = false;
       const allBoundsCoords: [number, number][] = [];
+      let totalVisiblePts = 0;
+      let hasDashedGap = false;
 
-      for (const [deviceId, pts] of pathsByDevice.entries()) {
-        const color = ROUTE_COLORS[colorIdx % ROUTE_COLORS.length];
-        colorByDevice.set(deviceId, color);
-        colorIdx += 1;
-
+      for (const trip of visibleGroups) {
+        const pts = trip.points;
+        totalVisiblePts += pts.length;
         pts.forEach((p) => allBoundsCoords.push([p.latitude, p.longitude]));
-        if (pts.length < 2) continue;
 
-        const memberTrip = journeys.find(
-          (j) =>
-            j.userId === pts[0].userId &&
-            (j.status === 'active' || j.status === 'reached')
-        );
+        if (pts.length >= 2) {
+          // Preserve all real dense GPS segments as SOLID lines; only bridge individual gaps > 500m
+          let solidRun: [number, number][] = [
+            [pts[0].latitude, pts[0].longitude],
+          ];
 
-        if (hasSparseGap(pts, 300)) {
-          const osrmCoords = await fetchOsrmFallbackRoute(
-            pts,
-            memberTrip?.travelMode
-          );
-          if (cancelled) return;
+          for (let i = 1; i < pts.length; i += 1) {
+            const prev = pts[i - 1];
+            const curr = pts[i];
+            const dist = approxDistanceMeters(
+              prev.latitude,
+              prev.longitude,
+              curr.latitude,
+              curr.longitude
+            );
 
-          if (osrmCoords) {
-            usedOsrmFallback = true;
-            L.polyline(osrmCoords, {
-              color,
-              weight: 4,
-              opacity: 0.85,
-              dashArray: '6, 8',
-            }).addTo(group);
-          } else {
-            L.polyline(
-              pts.map((p) => [p.latitude, p.longitude] as [number, number]),
-              { color, weight: 3, opacity: 0.65, dashArray: '4, 6' }
-            ).addTo(group);
+            if (dist <= GAP_THRESHOLD_M) {
+              solidRun.push([curr.latitude, curr.longitude]);
+            } else {
+              if (solidRun.length >= 2) {
+                L.polyline(solidRun, {
+                  color: '#FFFFFF',
+                  weight: 8,
+                  opacity: 0.9,
+                }).addTo(group);
+                L.polyline(solidRun, {
+                  color: trip.color,
+                  weight: 5,
+                  opacity: 1,
+                }).addTo(group);
+              }
+              solidRun = [[curr.latitude, curr.longitude]];
+
+              hasDashedGap = true;
+              const osrm = await fetchOsrmFallbackRoute(
+                [prev, curr],
+                trip.journey?.travelMode
+              );
+              if (cancelled) return;
+              const gapCoords = osrm ?? [
+                [prev.latitude, prev.longitude] as [number, number],
+                [curr.latitude, curr.longitude] as [number, number],
+              ];
+              L.polyline(gapCoords, {
+                color: trip.color,
+                weight: 4,
+                opacity: 0.85,
+                dashArray: '8, 8',
+              }).addTo(group);
+            }
           }
-        } else {
-          L.polyline(
-            pts.map((p) => [p.latitude, p.longitude] as [number, number]),
-            { color, weight: 5, opacity: 0.95 }
-          ).addTo(group);
+
+          if (solidRun.length >= 2) {
+            L.polyline(solidRun, {
+              color: '#FFFFFF',
+              weight: 8,
+              opacity: 0.9,
+            }).addTo(group);
+            L.polyline(solidRun, {
+              color: trip.color,
+              weight: 5,
+              opacity: 1,
+            }).addTo(group);
+          }
+        }
+
+        // Start & End markers for this trip
+        const startPt = pts[0];
+        const endPt = pts[pts.length - 1];
+        L.circleMarker([startPt.latitude, startPt.longitude], {
+          radius: 7,
+          color: '#FFFFFF',
+          fillColor: trip.color,
+          fillOpacity: 1,
+          weight: 2,
+        })
+          .bindPopup(
+            `<strong>Start: ${trip.label}</strong><br/>${new Date(
+              startPt.recordedAt
+            ).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+          )
+          .addTo(group);
+
+        if (pts.length > 1) {
+          L.circleMarker([endPt.latitude, endPt.longitude], {
+            radius: 8,
+            color: '#111317',
+            fillColor: trip.color,
+            fillOpacity: 1,
+            weight: 3,
+          })
+            .bindPopup(
+              `<strong>End: ${trip.label}</strong><br/>${new Date(
+                endPt.recordedAt
+              ).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+            )
+            .addTo(group);
         }
       }
 
@@ -127,16 +249,15 @@ export function MapView({
 
       locations.forEach((loc) => {
         allBoundsCoords.push([loc.latitude, loc.longitude]);
-        const color = colorByDevice.get(loc.deviceId) ?? '#a6d0b3';
         const activeTrip = journeys.find(
           (j) => j.userId === loc.userId && j.status === 'active'
         );
         const marker = L.circleMarker([loc.latitude, loc.longitude], {
-          radius: 9,
-          color,
-          fillColor: color,
+          radius: 10,
+          color: '#FFFFFF',
+          fillColor: '#111317',
           fillOpacity: 0.95,
-          weight: 2,
+          weight: 3,
         }).addTo(group);
 
         const time = new Date(loc.recordedAt).toLocaleTimeString([], {
@@ -153,20 +274,20 @@ export function MapView({
 
       if (allBoundsCoords.length > 1) {
         map.fitBounds(L.latLngBounds(allBoundsCoords), {
-          padding: [55, 55],
+          padding: [65, 65],
           maxZoom: 18,
         });
       } else if (allBoundsCoords.length === 1) {
         map.setView(allBoundsCoords[0], 17);
       }
 
-      if (routePoints.length > 1) {
+      if (totalVisiblePts > 1) {
         setRouteModeLabel(
-          usedOsrmFallback
-            ? `Dashed = estimated road · ${routePoints.length} GPS pts`
-            : `Solid = live GPS path (${routePoints.length} pts)`
+          hasDashedGap
+            ? `Solid = real GPS · Dashed = bridged gap (${totalVisiblePts} pts)`
+            : `Solid = exact GPS path (${totalVisiblePts} pts)`
         );
-      } else if (routePoints.length === 1) {
+      } else if (totalVisiblePts === 1) {
         setRouteModeLabel('1 GPS point recorded — move 5m+ for path');
       } else {
         setRouteModeLabel('Tap Update GPS or start a trip');
@@ -178,7 +299,7 @@ export function MapView({
     return () => {
       cancelled = true;
     };
-  }, [locations, routePoints, journeys]);
+  }, [locations, tripGroups, selectedTripKey, journeys]);
 
   async function handleShareLocationNow() {
     const res = await recordGpsCheckin(profile);
@@ -191,6 +312,7 @@ export function MapView({
 
   async function handleClear() {
     await clearDemoHistory();
+    setSelectedTripKey('all');
     await onRefresh();
     setRouteModeLabel('History cleared');
   }
@@ -204,6 +326,82 @@ export function MapView({
       }}
     >
       <div ref={containerRef} style={{ height: '100%', width: '100%' }} />
+
+      {/* Interactive Trip Filter & Color Legend */}
+      {tripGroups.length > 0 && (
+        <div
+          style={{
+            position: 'absolute',
+            top: 12,
+            left: 12,
+            right: 12,
+            zIndex: 900,
+            display: 'flex',
+            gap: 8,
+            overflowX: 'auto',
+            paddingBottom: 4,
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setSelectedTripKey('all')}
+            style={{
+              flexShrink: 0,
+              background:
+                selectedTripKey === 'all'
+                  ? '#111317'
+                  : 'rgba(26, 28, 32, 0.9)',
+              color: '#E2E2E7',
+              border: `1px solid ${
+                selectedTripKey === 'all' ? '#D4A373' : 'rgba(255,255,255,0.18)'
+              }`,
+              borderRadius: 9999,
+              padding: '7px 14px',
+              fontSize: 12,
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            All trips ({tripGroups.length})
+          </button>
+          {tripGroups.map((trip) => {
+            const active = selectedTripKey === trip.key;
+            return (
+              <button
+                key={trip.key}
+                type="button"
+                onClick={() => setSelectedTripKey(active ? 'all' : trip.key)}
+                style={{
+                  flexShrink: 0,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 7,
+                  background: active ? '#111317' : 'rgba(26, 28, 32, 0.9)',
+                  color: '#E2E2E7',
+                  border: `1px solid ${
+                    active ? trip.color : 'rgba(255,255,255,0.18)'
+                  }`,
+                  borderRadius: 9999,
+                  padding: '7px 12px',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                <span
+                  style={{
+                    width: 10,
+                    height: 10,
+                    borderRadius: 5,
+                    background: trip.color,
+                  }}
+                />
+                <span>{trip.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <div
         style={{

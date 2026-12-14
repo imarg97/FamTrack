@@ -133,9 +133,12 @@ export function App() {
     const stopWatch = startLiveGpsWatch(
       (fix) => {
         setGpsError(null);
-        void persistGpsFix(profile, fix, activeJourney.travelMode).then(() =>
-          refreshData()
-        );
+        void persistGpsFix(
+          profile,
+          fix,
+          activeJourney.travelMode,
+          activeJourney.id
+        ).then(() => refreshData());
       },
       (msg) => setGpsError(msg)
     );
