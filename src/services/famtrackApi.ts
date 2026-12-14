@@ -201,23 +201,29 @@ export async function persistGpsFix(
     return;
   }
 
-  await supabase.from('device_latest_locations').upsert(
-    {
-      device_id: profile.deviceId,
-      family_id: profile.familyId,
-      user_id: profile.userId,
-      display_name: profile.displayName,
-      latitude: fix.latitude,
-      longitude: fix.longitude,
-      accuracy_m: fix.accuracyM,
-      tracking_mode: 'live_safety',
-      recorded_at: fix.recordedAt,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: 'device_id' }
-  );
+  const { error: latestErr } = await supabase
+    .from('device_latest_locations')
+    .upsert(
+      {
+        device_id: profile.deviceId,
+        family_id: profile.familyId,
+        user_id: profile.userId,
+        display_name: profile.displayName,
+        latitude: fix.latitude,
+        longitude: fix.longitude,
+        accuracy_m: fix.accuracyM,
+        tracking_mode: 'live_safety',
+        recorded_at: fix.recordedAt,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'device_id' }
+    );
 
-  await supabase.from('location_history').upsert(
+  if (latestErr) {
+    throw new Error(`Location save failed: ${latestErr.message}`);
+  }
+
+  const { error: histErr } = await supabase.from('location_history').upsert(
     {
       device_id: profile.deviceId,
       family_id: profile.familyId,
@@ -230,6 +236,10 @@ export async function persistGpsFix(
     },
     { onConflict: 'device_id,recorded_at', ignoreDuplicates: true }
   );
+
+  if (histErr) {
+    throw new Error(`History save failed: ${histErr.message}`);
+  }
 }
 
 export async function clearDemoHistory(): Promise<void> {
@@ -252,8 +262,15 @@ export async function recordGpsCheckin(
   }
   const res = await getCurrentPhoneGps();
   if (!res.fix) return res;
-  await persistGpsFix(profile, res.fix, travelMode, journeyId);
-  return res;
+  try {
+    await persistGpsFix(profile, res.fix, travelMode, journeyId);
+    return res;
+  } catch (err) {
+    return {
+      fix: null,
+      error: err instanceof Error ? err.message : 'Unable to save GPS.',
+    };
+  }
 }
 
 export async function startTrip(

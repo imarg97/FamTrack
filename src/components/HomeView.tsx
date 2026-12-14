@@ -120,6 +120,8 @@ export function HomeView({
       });
       await onRefresh();
       showToast(`Started (${formatTravelModeLabel(travelMode)}) to ${dest}`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Could not start trip');
     } finally {
       setBusy(false);
     }
@@ -134,6 +136,8 @@ export function HomeView({
       });
       await onRefresh();
       showToast(`Notified family: reached ${activeJourney.destinationLabel}`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Could not confirm arrival');
     } finally {
       setBusy(false);
     }

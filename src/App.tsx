@@ -72,6 +72,16 @@ export function App() {
   }, [profile]);
 
   useEffect(() => {
+    if (!profile || profile.isDemo || !isSupabaseConfigured) return;
+
+    void supabase.auth.getSession().then(({ data }) => {
+      if (!data.session) {
+        handleSetProfile(null);
+      }
+    });
+  }, [profile, handleSetProfile]);
+
+  useEffect(() => {
     void refreshData();
   }, [refreshData]);
 
@@ -206,7 +216,12 @@ export function App() {
           alerts={alerts}
           onRefresh={refreshData}
           onSwitchDemoMember={handleSetProfile}
-          onSignOut={() => handleSetProfile(null)}
+          onSignOut={() => {
+            if (isSupabaseConfigured && !profile.isDemo) {
+              void supabase.auth.signOut();
+            }
+            handleSetProfile(null);
+          }}
         />
       )}
       {tab === 'map' && (

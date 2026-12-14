@@ -302,6 +302,7 @@ export function MapView({
   }, [locations, tripGroups, selectedTripKey, journeys]);
 
   async function handleShareLocationNow() {
+    setRouteModeLabel('Reading phone GPS...');
     const res = await recordGpsCheckin(profile);
     if (res.error) {
       setRouteModeLabel(res.error);
