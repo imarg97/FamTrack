@@ -322,158 +322,171 @@ export function MapView({
     <div
       style={{
         position: 'relative',
-        height: 'calc(100vh - 64px)',
+        height: 'calc(100dvh - 68px)',
         width: '100%',
+        overflow: 'hidden',
       }}
     >
       <div ref={containerRef} style={{ height: '100%', width: '100%' }} />
 
-      {/* Interactive Trip Filter & Color Legend */}
-      {tripGroups.length > 0 && (
-        <div
-          style={{
-            position: 'absolute',
-            top: 12,
-            left: 12,
-            right: 12,
-            zIndex: 900,
-            display: 'flex',
-            gap: 8,
-            overflowX: 'auto',
-            paddingBottom: 4,
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => setSelectedTripKey('all')}
-            style={{
-              flexShrink: 0,
-              background:
-                selectedTripKey === 'all'
-                  ? '#111317'
-                  : 'rgba(26, 28, 32, 0.9)',
-              color: '#E2E2E7',
-              border: `1px solid ${
-                selectedTripKey === 'all' ? '#D4A373' : 'rgba(255,255,255,0.18)'
-              }`,
-              borderRadius: 9999,
-              padding: '7px 14px',
-              fontSize: 12,
-              fontWeight: 700,
-              cursor: 'pointer',
-            }}
-          >
-            All trips ({tripGroups.length})
-          </button>
-          {tripGroups.map((trip) => {
-            const active = selectedTripKey === trip.key;
-            return (
-              <button
-                key={trip.key}
-                type="button"
-                onClick={() => setSelectedTripKey(active ? 'all' : trip.key)}
-                style={{
-                  flexShrink: 0,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 7,
-                  background: active ? '#111317' : 'rgba(26, 28, 32, 0.9)',
-                  color: '#E2E2E7',
-                  border: `1px solid ${
-                    active ? trip.color : 'rgba(255,255,255,0.18)'
-                  }`,
-                  borderRadius: 9999,
-                  padding: '7px 12px',
-                  fontSize: 12,
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                }}
-              >
-                <span
-                  style={{
-                    width: 10,
-                    height: 10,
-                    borderRadius: 5,
-                    background: trip.color,
-                  }}
-                />
-                <span>{trip.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
+      {/* Top Controls Stack: Status + Update GPS always visible at top */}
       <div
         style={{
           position: 'absolute',
-          bottom: 16,
-          left: 16,
-          right: 16,
+          top: 12,
+          left: 12,
+          right: 12,
           zIndex: 900,
-          background: 'rgba(26, 28, 32, 0.96)',
-          border: '1px solid var(--border)',
-          borderRadius: 20,
-          padding: 16,
           display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: 10,
+          flexDirection: 'column',
+          gap: 8,
+          pointerEvents: 'none',
         }}
       >
-        <div style={{ flex: 1 }}>
-          <div style={{ fontWeight: 700, fontSize: 15 }}>
-            {locations.length > 0
-              ? `${locations.length} family member${locations.length > 1 ? 's' : ''} on map`
-              : 'No GPS check-in yet'}
+        <div
+          style={{
+            pointerEvents: 'auto',
+            background: 'rgba(26, 28, 32, 0.96)',
+            border: '1px solid var(--border)',
+            borderRadius: 18,
+            padding: '12px 14px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 10,
+            boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
+          }}
+        >
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontWeight: 700, fontSize: 15 }}>
+              {locations.length > 0
+                ? `${locations.length} family member${
+                    locations.length > 1 ? 's' : ''
+                  } on map`
+                : 'No GPS check-in yet'}
+            </div>
+            <div
+              style={{
+                fontSize: 12,
+                color: 'var(--text-secondary)',
+                marginTop: 2,
+              }}
+            >
+              {routeModeLabel}
+            </div>
           </div>
-          <div
-            style={{
-              fontSize: 13,
-              color: 'var(--text-secondary)',
-              marginTop: 2,
-            }}
-          >
-            {routeModeLabel}
-          </div>
-        </div>
 
-        <div style={{ display: 'flex', gap: 8 }}>
-          {profile.isDemo && routePoints.length > 0 && (
+          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+            {profile.isDemo && routePoints.length > 0 && (
+              <button
+                type="button"
+                onClick={handleClear}
+                style={{
+                  background: 'var(--surface-high)',
+                  color: 'var(--text-secondary)',
+                  border: '1px solid var(--border)',
+                  borderRadius: 9999,
+                  padding: '9px 12px',
+                  fontWeight: 600,
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                Clear
+              </button>
+            )}
             <button
               type="button"
-              onClick={handleClear}
+              onClick={handleShareLocationNow}
               style={{
-                background: 'var(--surface-high)',
-                color: 'var(--text-secondary)',
-                border: '1px solid var(--border)',
+                background: 'var(--primary)',
+                color: 'var(--on-primary)',
+                border: 'none',
                 borderRadius: 9999,
-                padding: '10px 12px',
-                fontWeight: 600,
-                fontSize: 12,
+                padding: '9px 15px',
+                fontWeight: 700,
+                fontSize: 13,
                 cursor: 'pointer',
               }}
             >
-              Clear
+              Update GPS
             </button>
-          )}
-          <button
-            type="button"
-            onClick={handleShareLocationNow}
+          </div>
+        </div>
+
+        {/* Interactive Trip Filter & Color Legend */}
+        {tripGroups.length > 0 && (
+          <div
             style={{
-              background: 'var(--primary)',
-              color: 'var(--on-primary)',
-              border: 'none',
-              borderRadius: 9999,
-              padding: '10px 16px',
-              fontWeight: 700,
-              fontSize: 13,
-              cursor: 'pointer',
+              pointerEvents: 'auto',
+              display: 'flex',
+              gap: 8,
+              overflowX: 'auto',
+              paddingBottom: 2,
             }}
           >
-            Update GPS
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => setSelectedTripKey('all')}
+              style={{
+                flexShrink: 0,
+                background:
+                  selectedTripKey === 'all'
+                    ? '#111317'
+                    : 'rgba(26, 28, 32, 0.92)',
+                color: '#E2E2E7',
+                border: `1px solid ${
+                  selectedTripKey === 'all'
+                    ? '#D4A373'
+                    : 'rgba(255,255,255,0.18)'
+                }`,
+                borderRadius: 9999,
+                padding: '7px 14px',
+                fontSize: 12,
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              All trips ({tripGroups.length})
+            </button>
+            {tripGroups.map((trip) => {
+              const active = selectedTripKey === trip.key;
+              return (
+                <button
+                  key={trip.key}
+                  type="button"
+                  onClick={() => setSelectedTripKey(active ? 'all' : trip.key)}
+                  style={{
+                    flexShrink: 0,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 7,
+                    background: active ? '#111317' : 'rgba(26, 28, 32, 0.92)',
+                    color: '#E2E2E7',
+                    border: `1px solid ${
+                      active ? trip.color : 'rgba(255,255,255,0.18)'
+                    }`,
+                    borderRadius: 9999,
+                    padding: '7px 12px',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <span
+                    style={{
+                      width: 10,
+                      height: 10,
+                      borderRadius: 5,
+                      background: trip.color,
+                    }}
+                  />
+                  <span>{trip.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );
