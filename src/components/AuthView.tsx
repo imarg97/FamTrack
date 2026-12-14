@@ -87,13 +87,18 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
         return;
       }
 
-      const { data: member } = await supabase
+      const { data: member, error: memberError } = await supabase
         .from('family_members')
         .select(
           'family_id, device_id, display_name, phone, member_role, sharing_paused'
         )
         .eq('user_id', data.user.id)
         .maybeSingle();
+
+      if (memberError) {
+        setErrorMsg(`Could not load your family profile: ${memberError.message}`);
+        return;
+      }
 
       if (!member) {
         setPendingUserId(data.user.id);
