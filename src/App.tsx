@@ -15,6 +15,7 @@ import { isSupabaseConfigured, supabase } from './services/supabase';
 import {
   CheckinItem,
   EmergencyAlert,
+  FamilyInfo,
   Journey,
   MemberLocation,
   RoutePoint,
@@ -22,10 +23,22 @@ import {
 } from './types';
 
 type Tab = 'home' | 'family' | 'map';
+const TAB_STORAGE_KEY = 'famtrack_active_tab_v1';
+
+function loadSavedTab(): Tab {
+  try {
+    const raw = localStorage.getItem(TAB_STORAGE_KEY);
+    if (raw === 'home' || raw === 'family' || raw === 'map') return raw;
+  } catch {
+    // ignore
+  }
+  return 'home';
+}
 
 export function App() {
   const [profile, setProfile] = useState<UserProfile | null>(() => loadSavedProfile());
-  const [tab, setTab] = useState<Tab>('home');
+  const [tab, setTab] = useState<Tab>(() => loadSavedTab());
+  const [familyInfo, setFamilyInfo] = useState<FamilyInfo | null>(null);
   const [locations, setLocations] = useState<MemberLocation[]>([]);
   const [routePoints, setRoutePoints] = useState<RoutePoint[]>([]);
   const [journeys, setJourneys] = useState<Journey[]>([]);
@@ -38,9 +51,19 @@ export function App() {
     setProfile(next);
   }, []);
 
+  const handleSetTab = useCallback((next: Tab) => {
+    try {
+      localStorage.setItem(TAB_STORAGE_KEY, next);
+    } catch {
+      // ignore
+    }
+    setTab(next);
+  }, []);
+
   const refreshData = useCallback(async () => {
     if (!profile) return;
     const data = await fetchDashboardData(profile);
+    setFamilyInfo(data.familyInfo);
     setLocations(data.locations);
     setRoutePoints(data.routePoints);
     setJourneys(data.journeys);
@@ -175,7 +198,9 @@ export function App() {
       {tab === 'family' && (
         <FamilyView
           profile={profile}
+          familyInfo={familyInfo}
           locations={locations}
+          routePoints={routePoints}
           journeys={journeys}
           checkins={checkins}
           alerts={alerts}
@@ -208,7 +233,7 @@ export function App() {
               key={item.key}
               type="button"
               className={`tab-item ${isActive ? 'active' : ''}`}
-              onClick={() => setTab(item.key)}
+              onClick={() => handleSetTab(item.key)}
             >
               <span
                 className={`material-symbols-outlined ${isActive ? 'icon-filled' : ''}`}

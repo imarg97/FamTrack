@@ -2,6 +2,7 @@ import {
   CheckinItem,
   EmergencyAlert,
   FamilyContact,
+  FamilyInfo,
   GpsFix,
   Journey,
   MemberLocation,
@@ -342,6 +343,15 @@ export async function startTrip(
     throw new Error(error?.message ?? 'Could not start trip');
   }
 
+  await supabase.from('journey_checkins').insert({
+    family_id: profile.familyId,
+    journey_id: data.id,
+    user_id: profile.userId,
+    display_name: profile.displayName,
+    action_type: 'started',
+    note: destinationLabel,
+  });
+
   return { journey: mapJourney(data, travelMode) };
 }
 
@@ -510,6 +520,7 @@ export async function acknowledgeAlert(
 }
 
 export async function fetchDashboardData(profile: UserProfile): Promise<{
+  familyInfo: FamilyInfo | null;
   locations: MemberLocation[];
   routePoints: RoutePoint[];
   journeys: Journey[];
@@ -519,6 +530,11 @@ export async function fetchDashboardData(profile: UserProfile): Promise<{
   if (profile.isDemo || !isSupabaseConfigured) {
     const state = readDemoState();
     return {
+      familyInfo: {
+        id: profile.familyId,
+        name: 'Demo Family',
+        inviteCode: 'DEMO01',
+      },
       locations: state.locations,
       routePoints: state.routePoints,
       journeys: state.journeys,
@@ -529,8 +545,13 @@ export async function fetchDashboardData(profile: UserProfile): Promise<{
 
   const sinceIso = new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString();
 
-  const [locsRes, historyRes, journeysRes, checkinsRes, alertsRes] =
+  const [familyRes, locsRes, historyRes, journeysRes, checkinsRes, alertsRes] =
     await Promise.all([
+      supabase
+        .from('families')
+        .select('id, name, invite_code')
+        .eq('id', profile.familyId)
+        .maybeSingle(),
       supabase
         .from('device_latest_locations')
         .select(
@@ -588,13 +609,23 @@ export async function fetchDashboardData(profile: UserProfile): Promise<{
     recordedAt: String(r.recorded_at),
   }));
 
+  const familyInfo: FamilyInfo | null = familyRes.data
+    ? {
+        id: String(familyRes.data.id),
+        name: String(familyRes.data.name),
+        inviteCode: String(familyRes.data.invite_code),
+      }
+    : null;
+
   return {
+    familyInfo,
     locations,
     routePoints,
     journeys: (journeysRes.data ?? []).map((r) => mapJourney(r)),
     checkins: (checkinsRes.data ?? []).map((r) => ({
       id: String(r.id),
       userId: String(r.user_id),
+      journeyId: r.journey_id ? String(r.journey_id) : null,
       displayName: String(r.display_name),
       actionType: r.action_type as CheckinItem['actionType'],
       extraMinutes: r.extra_minutes !== null ? Number(r.extra_minutes) : null,

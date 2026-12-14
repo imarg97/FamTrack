@@ -63,6 +63,7 @@ export interface Journey {
 export interface CheckinItem {
   id: string;
   userId: string;
+  journeyId?: string | null;
   displayName: string;
   actionType: 'started' | 'okay' | 'reached' | 'running_late' | 'call_me' | 'sos';
   extraMinutes: number | null;
@@ -71,6 +72,12 @@ export interface CheckinItem {
   latitude?: number | null;
   longitude?: number | null;
   createdAt: string;
+}
+
+export interface FamilyInfo {
+  id: string;
+  name: string;
+  inviteCode: string;
 }
 
 export interface EmergencyAlert {

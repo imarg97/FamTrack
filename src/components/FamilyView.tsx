@@ -7,14 +7,19 @@ import {
 import {
   CheckinItem,
   EmergencyAlert,
+  FamilyInfo,
   Journey,
   MemberLocation,
+  RoutePoint,
   UserProfile,
 } from '../types';
+import { MiniRouteMap } from './MiniRouteMap';
 
 interface FamilyViewProps {
   profile: UserProfile;
+  familyInfo: FamilyInfo | null;
   locations: MemberLocation[];
+  routePoints: RoutePoint[];
   journeys: Journey[];
   checkins: CheckinItem[];
   alerts: EmergencyAlert[];
@@ -25,7 +30,9 @@ interface FamilyViewProps {
 
 export function FamilyView({
   profile,
+  familyInfo,
   locations,
+  routePoints,
   journeys,
   checkins,
   alerts,
@@ -34,10 +41,51 @@ export function FamilyView({
   onSignOut,
 }: FamilyViewProps) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
 
   async function handleAcknowledge(id: string) {
     await acknowledgeAlert(profile, id);
     await onRefresh();
+  }
+
+  function handleCopyCode() {
+    if (!familyInfo?.inviteCode) return;
+    void navigator.clipboard?.writeText(familyInfo.inviteCode);
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 2000);
+  }
+
+  function getPointsForCheckin(c: CheckinItem): {
+    pts: RoutePoint[];
+    journey?: Journey;
+  } {
+    const linkedJourney = c.journeyId
+      ? journeys.find((j) => j.id === c.journeyId)
+      : journeys.find((j) => j.userId === c.userId);
+
+    if (c.journeyId) {
+      const byJourney = routePoints.filter((p) => p.journeyId === c.journeyId);
+      if (byJourney.length > 0) return { pts: byJourney, journey: linkedJourney };
+    }
+
+    if (linkedJourney) {
+      const startMs = Date.parse(linkedJourney.startedAt) - 60_000;
+      const endMs = linkedJourney.confirmedAt
+        ? Date.parse(linkedJourney.confirmedAt) + 60_000
+        : Date.now();
+      const byWindow = routePoints.filter(
+        (p) =>
+          p.userId === c.userId &&
+          Date.parse(p.recordedAt) >= startMs &&
+          Date.parse(p.recordedAt) <= endMs
+      );
+      if (byWindow.length > 0) return { pts: byWindow, journey: linkedJourney };
+    }
+
+    return {
+      pts: routePoints.filter((p) => p.userId === c.userId),
+      journey: linkedJourney,
+    };
   }
 
   const displayMembers = profile.isDemo
@@ -78,7 +126,7 @@ export function FamilyView({
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          marginBottom: 20,
+          marginBottom: 18,
         }}
       >
         <div>
@@ -90,7 +138,7 @@ export function FamilyView({
               letterSpacing: '-0.015em',
             }}
           >
-            Family
+            {familyInfo?.name ?? 'Family'}
           </h1>
           <p
             style={{
@@ -124,6 +172,53 @@ export function FamilyView({
           </span>
         </button>
       </header>
+
+      {/* Family Invite Code Card */}
+      {familyInfo && !profile.isDemo && (
+        <div
+          className="card"
+          style={{
+            padding: '14px 18px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+          }}
+        >
+          <div>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 600 }}>
+              Invite code (share with family)
+            </div>
+            <div
+              className="font-headline"
+              style={{
+                fontSize: 22,
+                fontWeight: 700,
+                letterSpacing: 3,
+                color: 'var(--primary-bright)',
+                marginTop: 2,
+              }}
+            >
+              {familyInfo.inviteCode}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleCopyCode}
+            style={{
+              background: 'var(--surface-high)',
+              color: 'var(--text-primary)',
+              border: '1px solid var(--border)',
+              borderRadius: 9999,
+              padding: '8px 14px',
+              fontSize: 13,
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            {copiedCode ? 'Copied' : 'Copy'}
+          </button>
+        </div>
+      )}
 
       {profile.isDemo && (
         <div className="card" style={{ padding: 16 }}>
@@ -230,70 +325,81 @@ export function FamilyView({
         Family members
       </div>
 
-      {displayMembers.map((m) => {
-        const badgeText = m.activeTrip
-          ? formatTravelModeLabel(m.activeTrip.travelMode)
-          : m.lastReached
-          ? `At ${m.lastReached.destinationLabel}`
-          : 'At home';
+      {displayMembers.length === 0 ? (
+        <div className="card" style={{ padding: 18, marginBottom: 12 }}>
+          <div className="font-headline" style={{ fontWeight: 600, fontSize: 18 }}>
+            {profile.displayName}
+          </div>
+          <div style={{ fontSize: 14, color: 'var(--text-secondary)', marginTop: 6 }}>
+            Start a trip from Home to share your live location with family.
+          </div>
+        </div>
+      ) : (
+        displayMembers.map((m) => {
+          const badgeText = m.activeTrip
+            ? formatTravelModeLabel(m.activeTrip.travelMode)
+            : m.lastReached
+            ? `At ${m.lastReached.destinationLabel}`
+            : 'At home';
 
-        const detailText = m.activeTrip
-          ? `Heading to ${m.activeTrip.destinationLabel} · started ${new Date(
-              m.activeTrip.startedAt
-            ).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
-          : m.loc
-          ? `GPS updated at ${new Date(m.loc.recordedAt).toLocaleTimeString([], {
-              hour: 'numeric',
-              minute: '2-digit',
-            })}`
-          : 'No trip started yet';
+          const detailText = m.activeTrip
+            ? `Heading to ${m.activeTrip.destinationLabel} · started ${new Date(
+                m.activeTrip.startedAt
+              ).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+            : m.loc
+            ? `GPS updated at ${new Date(m.loc.recordedAt).toLocaleTimeString([], {
+                hour: 'numeric',
+                minute: '2-digit',
+              })}`
+            : 'No trip started yet';
 
-        return (
-          <div
-            key={m.userId}
-            className="card"
-            style={{ padding: 18, marginBottom: 12 }}
-          >
+          return (
             <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-              }}
+              key={m.userId}
+              className="card"
+              style={{ padding: 18, marginBottom: 12 }}
             >
               <div
-                className="font-headline"
-                style={{ fontWeight: 600, fontSize: 18 }}
-              >
-                {m.displayName}
-              </div>
-              <span
                 style={{
-                  background: m.activeTrip
-                    ? 'rgba(212, 163, 115, 0.16)'
-                    : 'var(--sage-bg)',
-                  color: m.activeTrip ? 'var(--primary-bright)' : 'var(--sage)',
-                  fontSize: 13,
-                  fontWeight: 700,
-                  padding: '5px 12px',
-                  borderRadius: 9999,
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
                 }}
               >
-                {badgeText}
-              </span>
+                <div
+                  className="font-headline"
+                  style={{ fontWeight: 600, fontSize: 18 }}
+                >
+                  {m.displayName}
+                </div>
+                <span
+                  style={{
+                    background: m.activeTrip
+                      ? 'rgba(212, 163, 115, 0.16)'
+                      : 'var(--sage-bg)',
+                    color: m.activeTrip ? 'var(--primary-bright)' : 'var(--sage)',
+                    fontSize: 13,
+                    fontWeight: 700,
+                    padding: '5px 12px',
+                    borderRadius: 9999,
+                  }}
+                >
+                  {badgeText}
+                </span>
+              </div>
+              <div
+                style={{
+                  fontSize: 14,
+                  color: 'var(--text-secondary)',
+                  marginTop: 8,
+                }}
+              >
+                {detailText}
+              </div>
             </div>
-            <div
-              style={{
-                fontSize: 14,
-                color: 'var(--text-secondary)',
-                marginTop: 8,
-              }}
-            >
-              {detailText}
-            </div>
-          </div>
-        );
-      })}
+          );
+        })
+      )}
 
       <div
         style={{
@@ -303,7 +409,7 @@ export function FamilyView({
           margin: '20px 0 12px',
         }}
       >
-        Recent activity (tap for details)
+        Recent activity (tap to see route)
       </div>
 
       {checkins.length === 0 ? (
@@ -319,9 +425,7 @@ export function FamilyView({
             const isExpanded = expandedId === c.id;
             const actionSummary =
               c.actionType === 'started'
-                ? `started (${formatTravelModeLabel(c.travelMode)}) to ${
-                    c.note ?? 'destination'
-                  }`
+                ? `started to ${c.note ?? 'destination'}`
                 : c.actionType === 'reached'
                 ? `reached ${c.note ?? 'destination'}`
                 : c.actionType === 'okay'
@@ -329,6 +433,10 @@ export function FamilyView({
                 : c.actionType === 'call_me'
                 ? 'placed a family call'
                 : 'asked for urgent help';
+
+            const { pts, journey } = isExpanded
+              ? getPointsForCheckin(c)
+              : { pts: [], journey: undefined };
 
             return (
               <div
@@ -388,19 +496,17 @@ export function FamilyView({
                       lineHeight: '20px',
                     }}
                   >
-                    <div>
-                      Time: {new Date(c.createdAt).toLocaleString()}
-                    </div>
+                    <div>Time: {new Date(c.createdAt).toLocaleString()}</div>
                     {c.note && <div>Place: {c.note}</div>}
-                    {c.latitude != null && c.longitude != null ? (
-                      <div style={{ marginTop: 4 }}>
-                        GPS: {c.latitude.toFixed(5)}, {c.longitude.toFixed(5)}
-                      </div>
-                    ) : (
-                      <div style={{ color: 'var(--text-muted)' }}>
-                        GPS: Not attached to this event
-                      </div>
-                    )}
+                    <div>
+                      Route points recorded: {pts.length}
+                    </div>
+                    <MiniRouteMap
+                      points={pts}
+                      travelMode={c.travelMode ?? journey?.travelMode}
+                      fallbackLat={c.latitude}
+                      fallbackLon={c.longitude}
+                    />
                   </div>
                 )}
               </div>
